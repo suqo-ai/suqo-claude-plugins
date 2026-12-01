@@ -80,6 +80,11 @@ async function openSession(params: CreateCheckoutSessionParams) {
 }
 ```
 
+That retries in-process. `templates/create-checkout-session.ts` takes the
+other approach — it maps `RateLimitError` to a `429` with `retryAfter` and
+leaves the retry to the caller (e.g. the browser). Both are fine; pick one per
+call site.
+
 ## Reading a session back
 
 ```ts

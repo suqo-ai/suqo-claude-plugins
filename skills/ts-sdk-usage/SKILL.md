@@ -115,6 +115,11 @@ Apply these without being asked — most bugs against this SDK are one of them.
 - **`customers.create()` requires `email`** (2.0.0+; `phone` is optional).
 - **Ids are opaque strings** (`cus_…`, `cks_…`, `whk_…`, `PYT-…`) — **except
   `BankAccount.id`, a `number`.**
+- **Only ids in the URL path are pre-checked.** `cancel("")` throws
+  `SuqoConfigError` before any request, but `subscriptions.renew()` and
+  `updateBillingCycle()` send the id in the body unchecked — an empty one
+  reaches the API and comes back as a `ValidationError` (400). Validate it
+  yourself if you want the early error.
 - **The bank-account OTP `code` is a string**, exactly as typed — never a
   number (a leading zero would be lost). A person reads it from email; adding
   an account doesn't send one — call `sendOtp()`.

@@ -187,7 +187,10 @@ interface PaymentMethod {
   alias: string | null; logo: string | null; order: number; isActive: boolean;
   fee: string | null; isConfigured: boolean; isVerified: boolean | null;
 }
-type ByopCredentials = { paymentType: "esewa" | "esewa_intent"; productCode: string; merchantSecret: string } | /* … per gateway, see byop.md */;
+// ByopCredentials is a union with one member per gateway, discriminated on
+// `paymentType` (never sent). The eSewa member, for shape — the full per-gateway
+// field list is the table in byop.md:
+type EsewaCredentials = { paymentType: "esewa" | "esewa_intent"; productCode: string; merchantSecret: string };
 interface UpdateByopFeeParams { processingFee: string | null; }
 interface ByopFee { processingFee: string | null; }
 ```

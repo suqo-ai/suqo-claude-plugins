@@ -256,13 +256,14 @@ retried. Detail in `sub-sellers.md`.
 
 ## Rate limits
 
-Nine calls are rate-limited and throw `RateLimitError` (with `retryAfter` in
+Ten calls are rate-limited and throw `RateLimitError` (with `retryAfter` in
 ms) past the limit: `checkoutSessions.create()` (20 a minute per account),
 `bankAccounts.update()`, `bankAccounts.sendOtp()`, `byop.replaceCredentials()`
-and `byop.updateProcessingFee()` (limits not published), plus, since 2.3.0,
+and `byop.updateProcessingFee()` (limits not published),
+`webhooks.testDelivery()` (10 a minute per account by default), plus, since 2.3.0,
 `subSellers.register()`/`.requestConsent()`/`.resubmitKyc()` (10 an hour by
 default, shared) and `subSellers.verifyConsent()` (20 an hour by default, per
-account). All nine are writes, so none is retried for you. The SDK's own
+account). All ten are writes, so none is retried for you. The SDK's own
 JSDoc still calls checkout-session create "the API's one rate-limited
 endpoint" — that line predates 2.2.0.
 

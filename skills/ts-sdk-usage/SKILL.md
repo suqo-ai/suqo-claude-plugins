@@ -1,6 +1,6 @@
 ---
 name: ts-sdk-usage
-description: Use for any TypeScript/Node work with the SUQO TS SDK (@suqo/sdk) — opening checkout sessions to collect payment, listing products, customers, or subscriptions, cancelling, resuming, renewing or rescheduling subscriptions, managing and verifying webhooks, requesting payouts and verifying the payout bank account by OTP, BYOP gateway credentials and fees, paging, wiring the client into Express, Fastify, Next.js, or plain Node, reading SUQO error responses, or testing code that calls the SDK. Provides exact method signatures so the SDK is never guessed at, and the raw-body rule that most broken webhook handlers get wrong.
+description: Use for any TypeScript/Node work with the SUQO TS SDK (@suqo/sdk) — opening checkout sessions to collect payment, listing products, customers, or subscriptions, cancelling, resuming, renewing or rescheduling subscriptions, managing and verifying webhooks, requesting payouts and verifying the payout bank account by OTP, BYOP gateway credentials and fees, sub-sellers (registering one or asking its consent, acting as it with withAccount(), KYC status and the kyc.status_changed webhook, buyer notification settings), paging, wiring the client into Express, Fastify, Next.js, or plain Node, reading SUQO error responses, or testing code that calls the SDK. Provides exact method signatures so the SDK is never guessed at, and the raw-body rule that most broken webhook handlers get wrong.
 ---
 
 # SUQO TypeScript SDK — usage
@@ -112,9 +112,12 @@ Apply these without being asked — most bugs against this SDK are one of them.
   `replaceCredentials`/`updateProcessingFee`, regardless of `maxRetries`. No
   idempotency-key support exists yet. A `NetworkError` from a write means it
   may or may not have landed; reconcile by re-reading, don't resend blindly.
-- **Five calls are rate-limited** (`RateLimitError`, `retryAfter` in ms):
+- **Ten calls are rate-limited** (`RateLimitError`, `retryAfter` in ms):
   `checkoutSessions.create()` (20/min per account), `bankAccounts.update()`/
-  `.sendOtp()`, `byop.replaceCredentials()`/`.updateProcessingFee()`.
+  `.sendOtp()`, `byop.replaceCredentials()`/`.updateProcessingFee()`,
+  `webhooks.testDelivery()` (10/min), and since 2.3.0
+  `subSellers.register()`/`.requestConsent()`/`.resubmitKyc()` (10/hour,
+  shared) and `subSellers.verifyConsent()` (20/hour).
 - **`ValidationError` normalizes three 400 shapes** — field-keyed
   (`fieldErrors`), `detail`-shaped and bare-list (`message` only). Payout and
   bank-account refusals put a reason in `err.rawBody.code` (no typed

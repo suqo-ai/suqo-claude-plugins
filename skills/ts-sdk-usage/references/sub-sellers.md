@@ -96,8 +96,9 @@ if (res.result === "created") {
   rather than `KYC_VERIFICATION_PENDING`, and the business can't be billed
   until you send both through `resubmitKyc()`.
 - **What happens next.** The new account starts at
-  `KYC_VERIFICATION_PENDING`, and the business is emailed an invitation to
-  set a password.
+  `KYC_VERIFICATION_PENDING` (or `KYC_INCOMPLETE` without the tax
+  document, see above), and the business is emailed an invitation to set a
+  password.
 - **Errors.** A rejected field throws `ValidationError`, and its
   `fieldErrors` keys are the snake_case wire names, e.g.
   `err.fieldErrors.legal_business_name`. If you already act for the

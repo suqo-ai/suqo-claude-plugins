@@ -11,7 +11,7 @@ $suqo = new SuqoClient();     // api key from $SUQO_API_KEY
 Construction makes no network request. It resolves and validates config, then
 builds the transport and every resource (`products`, `subscriptions`,
 `customers`, `checkoutSessions`, `webhooks`, `payouts`, `bankAccounts`,
-`byop`).
+`byop`, `subSellers`, `notificationSettings`).
 
 ## Options
 
@@ -35,9 +35,31 @@ $suqo = new SuqoClient(
 | `maxRetries` | `2` | `2` means three attempts. `GET` only. |
 | `logLevel` | `$SUQO_LOG`, else `warn` | Diagnostics go to `STDERR`. |
 | `httpClient` | `new CurlHttpClient()` | Any `HttpClientInterface`. |
+| `account` | `null` | A sub-seller's `usr_…` id; sent as `Suqo-Account` on every request. See [`withAccount`](#acting-as-a-sub-seller). |
 
 `$SUQO_API_KEY` is read via `getenv()`, then `$_ENV`, then `$_SERVER` — so a
 `.env` loader that only populates one of them still works.
+
+## Acting as a sub-seller
+
+```php
+$shop = $suqo->withAccount('usr_8c1d2e3f4');
+
+$shop->subscriptions->list();   // the sub-seller's subscriptions
+$suqo->subscriptions->list();   // still your own — $suqo is unchanged
+```
+
+`withAccount()` returns a **new** client with the same key and options that
+sends `$subSellerId` as the `Suqo-Account` header on every request, next-page
+links included. `$shop->account` reads the bound id back; it is `null` on a
+client without one. Throws `SuqoConfigError` on a blank id, or one with a
+control character.
+
+`subSellers` calls throw `SuqoConfigError` on a `withAccount()` client, before
+any request — only the key's own account manages sub-sellers. Conversely
+`notificationSettings` only makes sense on a `withAccount()` client; without
+one the API answers `400`. See `references/sub-sellers.md` and
+`references/notification-settings.md`.
 
 ## Environment is derived, not chosen
 
@@ -211,6 +233,7 @@ transport maps statuses, so never throw on one.
 ## What the transport sends
 
 Per attempt: `Authorization: Bearer {apiKey}`, a fresh `X-Request-Id` UUID v4,
-and `Content-Type: application/json` only when there is a body. No
-`User-Agent`. Each retry carries a **new** request id, so quote the id from the
-error, not from an earlier log line.
+`Suqo-Account` only on a `withAccount()` client, and `Content-Type` only when
+there is a body (`application/json`, or `multipart/form-data; boundary=…` for
+a file upload). No `User-Agent`. Each retry carries a **new** request id, so
+quote the id from the error, not from an earlier log line.

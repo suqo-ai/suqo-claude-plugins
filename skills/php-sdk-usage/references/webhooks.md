@@ -122,11 +122,18 @@ $endpoint = $suqo->webhooks->create(new WebhookParams(
 echo $endpoint->id, PHP_EOL;   // whk_…
 ```
 
-An account holds **at most one webhook per event**. The endpoint must use
-`https` and must resolve only to public addresses — every address the
-hostname answers with is checked, so a host with both a public and a loopback
-record is refused. Delivery re-runs the same check, because DNS can be
-re-pointed after creation passes.
+An account holds **at most one webhook per event**. The full list of
+`WebhookEvent` cases is in `models.md`; two of them carry a body worth
+knowing — `KycStatusChanged` (`kyc.status_changed`, your own KYC or a
+sub-seller's changing) and `SubscriptionRenewalReminder`
+(`subscription.renewal_reminder`, a renewal reminder going out) — but this
+SDK does not type either body; `json_decode` it yourself, same as any other
+event (see "What the SDK does not give you" above).
+
+The endpoint must use `https` and must resolve only to public addresses —
+every address the hostname answers with is checked, so a host with both a
+public and a loopback record is refused. Delivery re-runs the same check,
+because DNS can be re-pointed after creation passes.
 
 ```php
 $secret = $suqo->webhooks->secret();
@@ -161,6 +168,17 @@ $suqo->webhooks->update($endpoint->id, new Suqo\Params\WebhookUpdateParams(isAct
 queued (202, `DetailResponse`). The delivery itself is asynchronous — a
 successful call says nothing about whether your receiver actually accepted it;
 check your own logs or `verify()`'s result to confirm.
+
+`DetailResponse::$deliveryId` is the id the test goes out with — the same
+value as the `X-SUQO-Delivery-Id` header and the `delivery_id` body field your
+endpoint receives — so you can match this call to what your receiver saw.
+Every other `DetailResponse` leaves it `null`.
+
+```php
+$queued = $suqo->webhooks->testDelivery('whk_a1b2c3d4e');
+
+echo $queued->detail, ' ', $queued->deliveryId, PHP_EOL;
+```
 
 `delete()` answers 204 with no body; past delivery records are kept for
 debugging regardless.

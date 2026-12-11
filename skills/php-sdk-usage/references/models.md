@@ -54,12 +54,17 @@ numeric string.
 | `CheckoutSeller` | `id`, `phone`, `businessLogo`, `businessName` |
 | `WebhookEndpoint` | `id`, `event` (`WebhookEvent\|string\|null`), `endpointUrl`, `isActive` (`?bool`), `createdAt` |
 | `SigningSecret` | `signingSecret` (`string`, non-null) |
-| `DetailResponse` | `detail` (`string`, non-null) |
+| `DetailResponse` | `detail` (`string`, non-null), `deliveryId` (`?string` — set only by `webhooks->testDelivery()`'s 202, else `null`) |
 | `PlanChangeQuote` | `type` (`upgrade`/`downgrade`/`lateral`), `basis` (`last_payment`/`current_price`), `currentDailyRate` / `newDailyRate` **str-decimal**, `remainingDays` / `amountDue` / `daysAdded` (`?int`), `newExpiryDate`, `checkoutSessionId`, `checkoutUrl` — the last two set only by `change()` on an upgrade |
 | `Payout` | `payoutId` (a `PYT-…` public id), `status` (`PENDING`/`COMPLETED`), `amount` / `providerCharge` / `suqoPlatformFee` / `smsCharge` / `netAmount` **str-decimal, 3 places**, `requestedDate`, `paidDate`, `receiptUrl` |
 | `BankAccount` | `id` (`?int` — the one non-prefixed, non-UUID id in the API), `bankName`, `accountName`, `branch`, `accountNumberMasked`, `verifiedAt`, `createdAt`, `updatedAt` |
 | `PaymentMethod` | `companyId`, `paymentTypeId` (UUID), `paymentType`, `alias`, `logo`, `order` (`?int`), `isActive` / `isConfigured` / `isVerified` (`?bool`), `fee` **str-decimal, nullable** |
 | `ByopFee` | `processingFee` **str-decimal, nullable** |
+| `SubSeller` | `id` (`?string`, a `usr_…` public id — pass to `SuqoClient::withAccount()`), `email`, `legalBusinessName`, `createdAt`, `kyc` (`?SubSellerKyc`) |
+| `SubSellerKyc` | `status` (`?string`: `KYC_INCOMPLETE`/`KYC_VERIFICATION_PENDING`/`KYC_VERIFIED`/`KYC_RE_VERIFICATION`, kept a plain string), `rejectionReason` (`?string`, set only while `status` is `KYC_RE_VERIFICATION`), `resubmittedAt`, `verifiedAt` |
+| `SubSellerConsent` | `consentId` (`?string`, `con_…`), `detail` (`string`, non-null) — the 202 answer to `subSellers->register()`/`requestConsent()` when the email already holds a SUQO account |
+| `SubSellerRegistration` | `result` (`string`: `SubSellerRegistration::CREATED` or `::CONSENT_REQUESTED` — SDK values, never wire values), `subSeller` (`?SubSeller`, set only on `CREATED`), `consentId` / `detail` (`?string`, set only on `CONSENT_REQUESTED`) |
+| `NotificationSettings` | `buyerEmailNotificationsEnabled`, `buyerSmsNotificationsEnabled` (`?bool`) |
 
 `Customer::$id` is a prefixed public id (`cus_0390b1820`) — not an integer and
 not a UUID, unlike the subscription ids elsewhere in the API. It is a
@@ -135,7 +140,9 @@ itself is for the write side, `CheckoutItem::inline()`.
 (`checkout.failed`), `SubscriptionStatusChanged`
 (`subscription.status_changed`), `ApiKeyCreated` (`api_key.created`),
 `ApiKeyDeleted` (`api_key.deleted`), `ApiKeyExpiringSoon`
-(`api_key.expiring_soon`), `ApiKeyExpired` (`api_key.expired`).
+(`api_key.expiring_soon`), `ApiKeyExpired` (`api_key.expired`),
+`SubscriptionRenewalReminder` (`subscription.renewal_reminder`),
+`KycStatusChanged` (`kyc.status_changed`).
 `WebhookEndpoint::$event` is `WebhookEvent|string|null` — same narrowing rule.
 
 ## Persisting a record

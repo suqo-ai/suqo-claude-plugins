@@ -34,6 +34,7 @@ composer require suqo/sdk-php
 | Call | Returns |
 | --- | --- |
 | `new SuqoClient(...)` | `SuqoClient` |
+| `$suqo->withAccount(string $subSellerId)` | `SuqoClient` (acts as that sub-seller) |
 | `$suqo->products->list(page:, pageSize:, cancellation:)` | `Page<Product>` |
 | `$suqo->products->autoPaging(...)` | `Generator<int, Product>` |
 | `$suqo->subscriptions->list(...)` | `SubscriptionPage` |
@@ -73,15 +74,25 @@ composer require suqo/sdk-php
 | `$suqo->byop->paymentMethods(cancellation:)` | `list<PaymentMethod>` |
 | `$suqo->byop->updateCredentials(string $paymentTypeId, ByopCredentialsParams, cancellation:)` | `DetailResponse` |
 | `$suqo->byop->updateFee(string $paymentTypeId, ByopFeeParams, cancellation:)` | `ByopFee` |
+| `$suqo->subSellers->list(...)` / `->autoPaging(...)` | `Page<SubSeller>` / `Generator<int, SubSeller>` |
+| `$suqo->subSellers->register(RegisterSubSellerParams, cancellation:)` | `SubSellerRegistration` |
+| `$suqo->subSellers->requestConsent(string $email, cancellation:)` | `SubSellerConsent` |
+| `$suqo->subSellers->verifyConsent(string $consentId, VerifySubSellerConsentParams, cancellation:)` | `SubSeller` |
+| `$suqo->subSellers->resubmitKyc(string $subSellerId, ResubmitSubSellerKycParams, cancellation:)` | `SubSeller` |
+| `$suqo->notificationSettings->retrieve(cancellation:)` | `NotificationSettings` |
+| `$suqo->notificationSettings->update(UpdateNotificationSettingsParams, cancellation:)` | `NotificationSettings` |
 
 `$suqo->webhooks` (management — registering and editing the endpoints SUQO
 delivers to) is unrelated to `Webhook::verify()` (verifying an inbound
 delivery; no client, no network). They meet at `webhooks->secret()`, whose
 `signingSecret` is what `verify()` takes.
 
-Sub-sellers are deliberately not exposed: `GET /sub-sellers/`,
-`POST /sub-sellers/registration/`, `PATCH /sub-sellers/{usr_id}/kyc-resubmit/`
-and the `Suqo-Account` header have no SDK call. Never write one.
+Sub-sellers (`$suqo->subSellers`) are businesses your account acts for. They
+are managed by the key's own account only: every `subSellers` call throws
+`SuqoConfigError`, before any request, on a client built with
+`withAccount()`. `notificationSettings` is the opposite — it only makes sense
+on a `withAccount()` client, and answers `400` without one. See
+`references/sub-sellers.md` and `references/notification-settings.md`.
 
 ## Rules that trip people up
 
@@ -183,6 +194,8 @@ Exact check order, the signed-payload format, the fixed 60 s forward skew and a
 | `references/payouts.md` | Requesting and tracking payouts of due transactions to your bank account. |
 | `references/bank-accounts.md` | Registering, verifying (OTP) and editing the bank account payouts are paid to. |
 | `references/byop.md` | Bring-your-own-payment — listing payment methods, saving gateway credentials, setting a processing fee. |
+| `references/sub-sellers.md` | Registering and listing the businesses your account acts for, consent, KYC resubmission, and `withAccount()`. |
+| `references/notification-settings.md` | Buyer email/SMS notification switches for the sub-seller a `withAccount()` client acts as. |
 | `references/errors.md` | Mapping SUQO failures onto HTTP responses, field errors, KYC, retries. |
 | `references/models.md` | Property names and types on every response record. |
 

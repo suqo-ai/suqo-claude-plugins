@@ -15,7 +15,13 @@ public function __construct(
     ?int $maxRetries = null,                      // default 2, must be >= 0
     LogLevel|string|null $logLevel = null,        // else $SUQO_LOG, else 'warn'
     ?HttpClientInterface $httpClient = null,      // default new CurlHttpClient()
+    ?string $account = null,                      // a sub-seller's usr_… id; null acts as the key's own account
 )                                                 // throws SuqoConfigError
+
+public function withAccount(string $subSellerId): self
+    // a new client, same key/options, that sends $subSellerId as Suqo-Account
+    // on every request. This client is left unchanged. Throws SuqoConfigError
+    // on a blank id or one with a control character.
 
 public static function verifyWebhook(
     string $rawBody,
@@ -26,9 +32,11 @@ public static function verifyWebhook(
 ): bool
 ```
 
-Readonly properties: `config` (`Config`), `products`, `subscriptions`,
-`customers`, `checkoutSessions`, `webhooks`, `payouts`, `bankAccounts`, `byop`.
-The transport is private — there is no `request()` on the client.
+Readonly properties: `config` (`Config`), `account` (`?string` — the
+sub-seller this client acts as, else `null`), `products`, `subscriptions`,
+`customers`, `checkoutSessions`, `webhooks`, `payouts`, `bankAccounts`,
+`byop`, `subSellers`, `notificationSettings`. The transport is private —
+there is no `request()` on the client.
 
 ## `Suqo\Resource\Products`
 
@@ -371,6 +379,93 @@ read `isVerified` on a later `paymentMethods()` call to confirm the gateway
 accepted them. `updateFee()` is refused (`ValidationError`) for Khalti and
 NPS, which report their own fee on each payment.
 
+## `Suqo\Resource\SubSellers` — managed by the key's own account only
+
+The businesses your account acts for: ones you registered, and ones already
+on SUQO that gave consent. Every method throws `SuqoConfigError`, before any
+request, on a client built with `SuqoClient::withAccount()` — only the key's
+own account manages sub-sellers.
+
+```php
+public function list(
+    ?int $page = null,
+    ?int $pageSize = null,
+    ?Cancellation $cancellation = null,
+): Page                                  // Page<SubSeller>; GET /api/v1/sub-sellers/ — newest first; deactivated ones left out
+
+public function autoPaging(
+    ?int $page = null,
+    ?int $pageSize = null,
+    ?Cancellation $cancellation = null,
+): Generator                             // Generator<int, SubSeller>
+
+public function register(
+    RegisterSubSellerParams $params,
+    ?Cancellation $cancellation = null,
+): SubSellerRegistration                 // POST /api/v1/sub-sellers/registration/ — multipart/form-data
+
+public function requestConsent(
+    string $email,
+    ?Cancellation $cancellation = null,
+): SubSellerConsent                      // POST /api/v1/sub-sellers/registration/ — multipart/form-data, email only
+
+public function verifyConsent(
+    string $consentId,
+    VerifySubSellerConsentParams $params,
+    ?Cancellation $cancellation = null,
+): SubSeller                             // POST /api/v1/sub-sellers/consent/{consent_id}/verify/
+
+public function resubmitKyc(
+    string $subSellerId,
+    ResubmitSubSellerKycParams $params,
+    ?Cancellation $cancellation = null,
+): SubSeller                             // PATCH /api/v1/sub-sellers/{id}/kyc/ — multipart/form-data
+```
+
+All six throw `Suqo\Exception\SuqoError` or a subclass (plus the
+`withAccount()` guard above, which is `SuqoConfigError` and precedes any
+request); only `list` and `autoPaging` are retried.
+
+`register()` creates the business and submits its KYC in one call. If the
+email already holds a SUQO account, nothing is created and the API answers
+202 instead — `SubSellerRegistration::$result` is `SubSellerRegistration::CREATED`
+(`subSeller` set) or `SubSellerRegistration::CONSENT_REQUESTED` (`consentId`
+and `detail` set; get the code from the business and call `verifyConsent()`).
+`requestConsent()` is the same route sent with only an email, for a business
+you already know is on SUQO — not an API operation of its own, Naming Map §11
+registers the name.
+
+`resubmitKyc()` throws `SuqoConfigError` before any request when `$params`
+sets no field — at least one is required.
+
+A file for `register()`/`resubmitKyc()` is an `UploadFile`: an `SplFileInfo`,
+or `['filename' => …, 'content' => …]`. PDF, PNG, JPEG or WebP, at most 20 MB;
+the extension must match the content.
+
+## `Suqo\Resource\NotificationSettings` — needs a `withAccount()` client
+
+Whether buyers of the sub-seller you act for get email and SMS notices from
+your integration. Without an `account` the API answers `400`
+(`ValidationError`).
+
+```php
+public function retrieve(?Cancellation $cancellation = null): NotificationSettings
+    // GET /api/v1/configurations/notifications/ — created on first read, both switches on
+
+public function update(
+    UpdateNotificationSettingsParams $params,
+    ?Cancellation $cancellation = null,
+): NotificationSettings              // PATCH /api/v1/configurations/notifications/ — only what you set is sent
+```
+
+Both throw `Suqo\Exception\SuqoError` or a subclass; only `retrieve` is
+retried.
+
+```php
+$shop = $suqo->withAccount('usr_8c1d2e3f4');
+$settings = $shop->notificationSettings->retrieve();
+```
+
 ## Params objects — `Suqo\Params\*`
 
 All take named arguments and end with `array $extra = []`, merged into the body
@@ -503,6 +598,41 @@ new ByopFeeParams(
     ?string $processingFee,              // decimal string 0-100, two decimals; null clears it, always sent
     array $extra = [],
 )
+
+new RegisterSubSellerParams(
+    string $email,
+    string $legalBusinessName,           // wire legal_business_name
+    string $contactPersonName,           // wire contact_person_name
+    string $businessAddress,             // wire business_address
+    SplFileInfo|array $registrationDocument,   // UploadFile; wire registration_document
+    ?string $taxDocumentType = null,     // wire tax_document_type; 'pan' or 'vat'; omitted when null
+    ?string $number = null,              // that document's number, 9+ chars; omitted when null
+    ?string $phone = null,               // Nepali mobile; omitted when null
+    SplFileInfo|array|null $businessLogo = null,   // UploadFile; wire business_logo; omitted when null
+    array $extra = [],
+)                                         // sent as multipart/form-data
+
+new ResubmitSubSellerKycParams(
+    ?string $legalBusinessName = null,   // every field optional, only what you set is sent
+    ?string $contactPersonName = null,
+    ?string $businessAddress = null,
+    ?string $taxDocumentType = null,
+    ?string $number = null,
+    SplFileInfo|array|null $registrationDocument = null,   // UploadFile
+    SplFileInfo|array|null $businessLogo = null,            // UploadFile
+    array $extra = [],
+)                                         // sent as multipart/form-data; resubmitKyc() throws SuqoConfigError if every field is null
+
+new VerifySubSellerConsentParams(
+    string $code,                        // the one-time code the business gave you
+    array $extra = [],
+)
+
+new UpdateNotificationSettingsParams(
+    ?bool $buyerEmailNotificationsEnabled = null,   // wire buyer_email_notifications_enabled; omitted when null
+    ?bool $buyerSmsNotificationsEnabled = null,     // wire buyer_sms_notifications_enabled; omitted when null
+    array $extra = [],
+)
 ```
 
 `CustomerInput`, `CustomerBilling` and `CustomerShipping` also have
@@ -510,8 +640,9 @@ new ByopFeeParams(
 a 201. `CreateSubscriptionParams`, `UpdateBillingCycleParams`,
 `CustomerCreateParams`, `CustomerUpdateParams`, `CreateCheckoutSessionParams`,
 `CheckoutItem`, `WebhookParams`, `WebhookUpdateParams`, `PlanChangeParams`,
-`BankAccountParams`, `BankAccountUpdateParams`, `ByopCredentialsParams` and
-`ByopFeeParams` do not.
+`BankAccountParams`, `BankAccountUpdateParams`, `ByopCredentialsParams`,
+`ByopFeeParams`, `RegisterSubSellerParams`, `ResubmitSubSellerKycParams`,
+`VerifySubSellerConsentParams` and `UpdateNotificationSettingsParams` do not.
 
 `CustomerCreateParams` and `CustomerUpdateParams` are **not** the same type as
 `CustomerInput`/`CustomerBilling`/`CustomerShipping` above — those are the
@@ -541,7 +672,7 @@ CheckoutSeller         ?string $id, $phone, $businessLogo, $businessName
 WebhookEndpoint        ?string $id, $endpointUrl, $createdAt; WebhookEvent|string|null $event;
                        ?bool $isActive
 SigningSecret          string $signingSecret   // non-null; feed straight to Webhook::verify()
-DetailResponse         string $detail          // non-null; testDelivery()'s 202 body
+DetailResponse         string $detail; ?string $deliveryId   // deliveryId is testDelivery()'s X-SUQO-Delivery-Id; null on every other DetailResponse
 PlanChangeQuote        ?string $type, $basis, $currentDailyRate, $newDailyRate, $newExpiryDate,
                        $checkoutSessionId, $checkoutUrl; ?int $remainingDays, $amountDue, $daysAdded
                        // checkoutSessionId/checkoutUrl set only by change() on an upgrade
@@ -552,6 +683,14 @@ BankAccount            ?int $id; ?string $bankName, $accountName, $branch, $acco
 PaymentMethod          ?string $companyId, $paymentTypeId, $paymentType, $alias, $logo, $fee;
                        ?int $order; ?bool $isActive, $isConfigured, $isVerified
 ByopFee                ?string $processingFee
+SubSeller              ?string $id, $email, $legalBusinessName, $createdAt; ?SubSellerKyc $kyc
+                       // id is a prefixed usr_… public id; pass it to SuqoClient::withAccount()
+SubSellerKyc           ?string $status, $rejectionReason, $resubmittedAt, $verifiedAt
+                       // status stays a plain string; rejectionReason set only while status is KYC_RE_VERIFICATION
+SubSellerConsent       ?string $consentId; string $detail   // the 202 answer when the email already holds a SUQO account
+SubSellerRegistration  string $result; ?SubSeller $subSeller; ?string $consentId, $detail
+                       // result is SubSellerRegistration::CREATED or ::CONSENT_REQUESTED — SDK values, not wire values
+NotificationSettings   ?bool $buyerEmailNotificationsEnabled, $buyerSmsNotificationsEnabled
 ```
 
 Record property lists, including `Customer`, are in `models.md`.
@@ -581,6 +720,8 @@ enum Suqo\Model\WebhookEvent: string {
     SubscriptionStatusChanged = 'subscription.status_changed';
     ApiKeyCreated = 'api_key.created'; ApiKeyDeleted = 'api_key.deleted';
     ApiKeyExpiringSoon = 'api_key.expiring_soon'; ApiKeyExpired = 'api_key.expired';
+    SubscriptionRenewalReminder = 'subscription.renewal_reminder';
+    KycStatusChanged = 'kyc.status_changed';
 }
     public static function parse(mixed $value): self|string|null
 ```
@@ -640,13 +781,17 @@ is public for a custom transport; it returns the error rather than throwing.
 Only reach for these when the task genuinely needs them.
 
 ```php
-Suqo\Config::resolve(...same six args as the client...): self     // private constructor
+Suqo\Config::resolve(...same seven args as the client, account included...): self   // private constructor
+Suqo\Config::withAccount(?string $account): self                  // same config, acting as another account
 Suqo\Http\HttpClientInterface::send(HttpRequest): HttpResponse    // the whole interface
 Suqo\Http\CurlHttpClient::__construct(array $curlOptions = [])
 Suqo\Http\Psr18HttpClient::__construct(ClientInterface, RequestFactoryInterface, StreamFactoryInterface)
 Suqo\Http\HttpResponse::__construct(int $status, array $headers, string $body)
 Suqo\Http\HttpResponse::header(string $name): ?string
 Suqo\Http\Transport::request(string $method, string $path, ?array $body = null, array $query = [], ?Cancellation = null): TransportResponse
+Suqo\Http\Transport::requestMultipart(string $method, string $path, array $fields, ?Cancellation = null): TransportResponse
+    // multipart/form-data; $fields maps wire name => string or UploadFile (SplFileInfo | ['filename' => …, 'content' => …])
+Suqo\Http\Transport::account(): ?string            // the Suqo-Account header this transport sends, or null
 Suqo\Http\Transport::url(string $path, array $query = []): string
 Suqo\Http\Transport::getAbsolute(string $url, ?Cancellation = null): TransportResponse
 Suqo\Http\TransportResponse::object(): array
@@ -658,11 +803,14 @@ Suqo\Pagination::autoPage(Transport, string $firstUrl, callable $factory, ?Cance
 Suqo\Endpoints::PRODUCTS | ::CUSTOMERS | ::SUBSCRIPTIONS | ::SUBSCRIPTION_BILLING_CYCLE
     | ::SUBSCRIPTION_RENEW | ::CHECKOUT_SESSIONS | ::WEBHOOKS | ::WEBHOOK_SECRET
     | ::PAYOUTS | ::BANK_ACCOUNTS | ::BYOP_PAYMENT_METHODS
+    | ::SUB_SELLERS | ::SUB_SELLER_REGISTRATION | ::NOTIFICATION_SETTINGS
 Suqo\Endpoints::customerRead|subscriptionRead|subscriptionCancel|subscriptionResume
     |subscriptionChangePreview|subscriptionChange
     |checkoutSessionRead|webhookRead|webhookTestDelivery
     |payoutRead|byopCredentials|byopFees(string $id): string
 Suqo\Endpoints::bankAccountRead|bankAccountSendOtp(int $id): string
+Suqo\Endpoints::subSellerKyc(string $id): string
+Suqo\Endpoints::subSellerConsentVerify(string $consentId): string
 Suqo\Constants::writesRetryable(): bool
 Suqo\Logging\Logger::debug|info|warn|error(string $event, array $context = []): void
 ```

@@ -117,6 +117,27 @@ interface CreateSubscriptionResponse {
 }
 interface UpdateBillingCycleParams { subscriptionId: string; nextBillingCycle: string; }
 interface MessageResponse { message: string; }   // cancel, updateBillingCycle, resume
+
+// 2.4.0+ — changePreview()/change(). Two shapes, never mixed, like a checkout item.
+type PlanChangeParams = {
+  pbpId: string;                                      // one of your own active prices
+  name?: never; amount?: never; intervalType?: never; intervalCount?: never;
+} | {
+  name: string; amount: string;                       // decimal string, minimum 50
+  intervalType: "day" | "week" | "month" | "year";    // "one_time" throws ValidationError
+  intervalCount: number;
+  pbpId?: never;
+};
+interface PlanChangeQuote {   // what changePreview()/change() both return
+  type: "upgrade" | "downgrade" | "lateral" | string;
+  basis: "last_payment" | "current_price" | string;
+  currentDailyRate: string; newDailyRate: string;     // decimal strings, four places
+  remainingDays: number;
+  amountDue: number;    // whole NPR, VAT inside — a number, not a decimal string (the one exception)
+  daysAdded: number;
+  newExpiryDate: string;                               // "YYYY-MM-DD"
+  checkoutSessionId: string | null; checkoutUrl: string | null;  // set only by change() on an upgrade
+}
 ```
 
 ## Checkout sessions (2.0.0+)
@@ -190,20 +211,20 @@ interface UpdateBankAccountParams { code: string; bankName?: string; accountName
 ```ts
 interface PaymentMethod {
   companyId: string; paymentTypeId: string;
-  paymentType: "esewa" | "esewa_intent" | "khalti" | "nps" | "connectips" | "fonepay-checkout" | string;
+  paymentType: "esewa" | "khalti" | "nps" | "connectips" | "fonepay-checkout" | string;
   alias: string | null; logo: string | null; order: number; isActive: boolean;
   fee: string | null; isConfigured: boolean; isVerified: boolean | null;
 }
 // ByopCredentials is a union with one member per gateway, discriminated on
-// `paymentType` (never sent). The eSewa members, for shape — the full
+// `paymentType` (never sent). The eSewa member, for shape — the full
 // per-gateway field list is the table in byop.md:
 type EsewaCredentials = {
   paymentType: "esewa"; productCode: string; merchantSecret: string;
   intentMerchantSecret?: string;   // optional (2.3.0+) — turns on eSewa's mobile (Intent) payments
 };
-// Deprecated (2.3.0+) — retired by the API; saving credentials for it is a ValidationError.
-// Use "esewa" with intentMerchantSecret. Kept so existing code still compiles.
-type EsewaIntentCredentials = { paymentType: "esewa_intent"; productCode: string; merchantSecret: string };
+// "esewa_intent" was a deprecated member here (2.3.0, kept so existing code
+// still compiled) and is gone outright as of 2.4.0 — there is no
+// EsewaIntentCredentials any more. See byop.md.
 interface UpdateByopFeeParams { processingFee: string | null; }
 interface ByopFee { processingFee: string | null; }
 ```
@@ -269,6 +290,11 @@ Stays snake_case — see `webhooks.md` for the full type definitions and why.
 type WebhookEvent =
   | CheckoutSucceededEvent | CheckoutFailedEvent
   | SubscriptionStatusChangedEvent
+  | SubscriptionRenewalReminderEvent   // 2.4.0+
   | ApiKeyCreatedEvent | ApiKeyDeletedEvent | ApiKeyExpiredEvent | ApiKeyExpiringSoonEvent
   | KycStatusChangedEvent;   // 2.3.0+
 ```
+
+Every member gained an optional `delivery_id?: string` in 2.4.0, required
+only on `KycStatusChangedEvent` — see `webhooks.md` for the one
+documented-vs-shipped discrepancy on which events actually require it.

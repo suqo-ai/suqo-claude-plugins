@@ -1,6 +1,6 @@
 # SUQO TypeScript SDK — exact API surface
 
-Every exported signature, verbatim, as published in `@suqo/sdk@2.3.0`'s
+Every exported signature, verbatim, as published in `@suqo/sdk@2.4.0`'s
 `dist/index.d.ts` — the SDK's own entry point calls itself "the single,
 complete public export surface... Nothing outside this file's exports is part
 of the public contract." If something is not here, it does not exist — say so
@@ -91,6 +91,8 @@ cancel(id: string): Promise<MessageResponse>                                   /
 updateBillingCycle(params: UpdateBillingCycleParams): Promise<MessageResponse> // POST /api/v1/subscriptions/update-billing-cycle/
 resume(id: string): Promise<MessageResponse>                                   // POST /api/v1/subscriptions/{id}/resume/
 renew(subscriptionId: string): Promise<CheckoutSessionResponse>                // POST /api/v1/subscription/renew/  (singular) — 2.0.0+
+changePreview(id: string, params: PlanChangeParams): Promise<PlanChangeQuote>  // POST /api/v1/subscriptions/{id}/change-preview/ — 2.4.0+
+change(id: string, params: PlanChangeParams): Promise<PlanChangeQuote>         // POST /api/v1/subscriptions/{id}/change/         — 2.4.0+
 ```
 
 - `create()` is **legacy** since 2.0.0 — prefer `checkoutSessions.create()`.
@@ -103,6 +105,10 @@ renew(subscriptionId: string): Promise<CheckoutSessionResponse>                /
   subscription's customer and billing period — how an inactive subscription
   is restarted. The id travels in the body (`subscription_id`), not the path.
 - `updateBillingCycle` is collection-level too: the id is in the body.
+- `changePreview()`/`change()` (2.4.0+) move a subscription onto another
+  price — `changePreview()` is side-effect-free, `change()` applies it. Not
+  auto-retried, even `changePreview()` despite changing nothing. Detail in
+  `subscriptions.md#changing-the-plan`.
 - One-time purchases (`intervalType: "one_time"`) appear in `list()` but
   can't be cancelled, resumed, rescheduled or renewed — `ValidationError`.
 
@@ -165,9 +171,12 @@ what `verify()` takes.
 Event payload types, for after `verify()` returns `true` and you
 `JSON.parse(rawBody)` yourself: `WebhookEvent` (the union),
 `WebhookEventType`, `CheckoutSucceededEvent`, `CheckoutFailedEvent`,
-`SubscriptionStatusChangedEvent`, `ApiKeyCreatedEvent`, `ApiKeyDeletedEvent`,
+`SubscriptionStatusChangedEvent`, `SubscriptionRenewalReminderEvent` plus its
+`RenewalReminderType` (2.4.0+), `ApiKeyCreatedEvent`, `ApiKeyDeletedEvent`,
 `ApiKeyExpiredEvent`, `ApiKeyExpiringSoonEvent`, `KycStatusChangedEvent`
-(2.3.0+). Full shapes and the management resource in `webhooks.md`.
+(2.3.0+). Every event type gained an optional `delivery_id` in 2.4.0 (required
+only on `KycStatusChangedEvent`). Full shapes and the management resource in
+`webhooks.md`.
 
 ## `suqo.payouts` (2.2.0+)
 
@@ -208,8 +217,10 @@ The two writes throw `PermissionDeniedError` until SUQO switches the account
 to BYOP, and both are rate-limited. **The four BYOP types (`PaymentMethod`,
 `ByopCredentials`, `UpdateByopFeeParams`, `ByopFee`) are importable from
 `@suqo/sdk` only from 2.2.1** — 2.2.0 shipped the methods without exporting
-them. **`esewa_intent` is deprecated (2.3.0+)** — saving credentials for it
-is now a `ValidationError`; use `paymentType: "esewa"` with the optional
+them. **`esewa_intent` was deprecated in 2.3.0 and removed outright in
+2.4.0** — it is no longer a member of `ByopCredentials`/`PaymentType` at
+all, so code assigning `paymentType: "esewa_intent"` directly no longer
+type-checks; use `paymentType: "esewa"` with the optional
 `intentMerchantSecret` field instead. Detail in `byop.md`.
 
 ## `suqo.subSellers` (2.3.0+)
@@ -308,7 +319,7 @@ Paginated: products, subscriptions, customers, payouts, subSellers (2.3.0+).
 ## `VERSION`
 
 ```ts
-const VERSION: string;   // the installed package version, e.g. "2.3.0"
+const VERSION: string;   // the installed package version, e.g. "2.4.0"
 ```
 
 ## Enums / unions
@@ -330,10 +341,18 @@ The same "known values or any string" pattern types `Product.type`,
 `BillingPeriod.intervalType`, `ProductVat.vatType`,
 `CheckoutSession.sessionType`, `Webhook.event`, `Payout.status`
 (`"PENDING" | "COMPLETED"`), `PaymentMethod.paymentType`,
-`SubSellerKyc.status` (2.3.0+) and `SubSellerKycFields.taxDocumentType`
-(2.3.0+, `"pan" | "vat"` known) — but their alias names (`IntervalType`,
-`PayoutStatus`, `PaymentType`, `KycStatus`, `TaxDocumentType`, …) are **not
-exported**. Write the literals; don't import the alias.
+`SubSellerKyc.status` (2.3.0+), `SubSellerKycFields.taxDocumentType`
+(2.3.0+, `"pan" | "vat"` known) and `PlanChangeQuote.type`/`.basis` (2.4.0+,
+`"upgrade" | "downgrade" | "lateral"` / `"last_payment" | "current_price"`
+known) — but their alias names (`IntervalType`, `PayoutStatus`,
+`PaymentType`, `KycStatus`, `TaxDocumentType`, …) are **not exported**. Write
+the literals; don't import the alias.
+
+**One exception: `RenewalReminderType` (2.4.0+) is exported by name** —
+`SubscriptionRenewalReminderEvent.reminder_type`'s known values
+(`"before_early" | "before_two_days" | "expiry" | "after_three_days" |
+"after_seven_days"`, plus any other string) can be imported directly, unlike
+every alias in the paragraph above.
 
 Full model property lists are in `models.md`; the full error hierarchy is in
 `errors.md`; webhook event payload types are in `webhooks.md`.

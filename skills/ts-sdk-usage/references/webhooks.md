@@ -120,6 +120,7 @@ wire keys:
 type WebhookEventType =
   | "checkout.succeeded" | "checkout.failed"
   | "subscription.status_changed"
+  | "subscription.renewal_reminder"   // 2.4.0+
   | "api_key.created" | "api_key.deleted" | "api_key.expired" | "api_key.expiring_soon"
   | "kyc.status_changed";   // 2.3.0+
 ```
@@ -138,10 +139,12 @@ interface CheckoutSucceededEvent {
   session_id: string;   // "cks_…" — the publicId checkoutSessions.create()/subscriptions.renew() returned
   amount: string;       // the session total, a decimal string
   line_items: CheckoutEventLineItem[];
+  delivery_id?: string; // 2.4.0+ — see "delivery_id" below
 }
 interface CheckoutFailedEvent {
   event: "checkout.failed"; status: "failed";   // final, after SUQO's own retries; no failure reason is sent
   session_id: string; amount: string; line_items: CheckoutEventLineItem[];
+  delivery_id?: string; // 2.4.0+ — see "delivery_id" below
 }
 
 // Not exported by name — reach it as CheckoutSucceededEvent["line_items"][number].
@@ -173,6 +176,22 @@ activates — don't grant anything on it.
 interface SubscriptionStatusChangedEvent {
   event: "subscription.status_changed"; subscription_id: string;
   previous_status: SubscriptionStatus; current_status: SubscriptionStatus; changed_at: string;
+  delivery_id?: string; // 2.4.0+ — see "delivery_id" below
+}
+
+// 2.4.0+ — SUQO is sending one of its renewal reminders for a subscription,
+// so you can run your own reminder flow or log when each one went out. Sent
+// once per reminder, whether or not SUQO's own SMS/email to the buyer
+// succeeds. At-least-once: dedupe on (subscription_id, reminder_type).
+// Unlike the other confirmed shapes above, this one has no captured delivery
+// sample yet — typed from the SDK's own source, since Swagger lists the
+// event name but documents no payload for it.
+interface SubscriptionRenewalReminderEvent {
+  event: "subscription.renewal_reminder";
+  subscription_id: string;
+  reminder_type: "before_early" | "before_two_days" | "expiry" | "after_three_days" | "after_seven_days" | string;
+  scheduled_at: string;  // "YYYY-MM-DD", date-only — the calendar day the reminder was scheduled for
+  delivery_id?: string;  // see "delivery_id" below — note this is optional, see the caveat there
 }
 
 // Every api_key.* event shares these fields plus its own event name and timestamp field.
@@ -181,18 +200,22 @@ interface ApiKeyCreatedEvent {
   event: "api_key.created"; api_key_id: string; name: string; masked_key: string;
   expires_at: string | null;  // "YYYY-MM-DD", date-only; null for a key with no expiry (2.0.0+)
   created_at: string;         // ISO 8601
+  delivery_id?: string;       // 2.4.0+ — see "delivery_id" below
 }
 interface ApiKeyDeletedEvent {
   event: "api_key.deleted"; api_key_id: string; name: string; masked_key: string;
   expires_at: string | null; created_at: string; deleted_at: string;  // ISO 8601
+  delivery_id?: string; // 2.4.0+ — see "delivery_id" below
 }
 interface ApiKeyExpiredEvent {
   event: "api_key.expired"; api_key_id: string; name: string; masked_key: string;
   expires_at: string | null; created_at: string;
+  delivery_id?: string; // 2.4.0+ — see "delivery_id" below
 }
 interface ApiKeyExpiringSoonEvent {
   event: "api_key.expiring_soon"; api_key_id: string; name: string; masked_key: string;
   expires_at: string | null; created_at: string;
+  delivery_id?: string; // 2.4.0+ — see "delivery_id" below
 }
 
 // 2.3.0+ — the KYC of your own account, or of a sub-seller you act for, was
@@ -205,17 +228,38 @@ interface KycStatusChangedEvent {
   current_status: "KYC_INCOMPLETE" | "KYC_VERIFICATION_PENDING" | "KYC_VERIFIED" | "KYC_RE_VERIFICATION" | string;
   rejection_reason: string | null;   // plain text, set only while current_status is KYC_RE_VERIFICATION
   changed_at: string;   // ISO 8601
-  delivery_id: string;  // also in the X-SUQO-Delivery-Id header; not in Swagger's payload
+  delivery_id: string;  // required, unlike every other event — see "delivery_id" below
 }
 ```
+
+### `delivery_id` (2.4.0+)
+
+**Every** event in the union above now carries `delivery_id` — the id this
+delivery was sent with, also in the `X-SUQO-Delivery-Id` header, the same on
+every retry of one event, so dedupe on it. It's `string | undefined`
+everywhere except `kyc.status_changed`, where it's a required `string`.
+Deliveries sent before the API added the field (2026-12-07) lack it; it
+isn't in Swagger's payload at all.
+
+**A discrepancy worth knowing about, not just the field itself**: the SDK's
+own `docs/user/webhooks.md` prose states `delivery_id` is "required on
+`kyc.status_changed` and `subscription.renewal_reminder`, optional on the
+rest" — but the shipped `dist/index.d.ts` (confirmed directly, 2.4.0) types
+`SubscriptionRenewalReminderEvent.delivery_id` as **optional**
+(`delivery_id?: string`), same as every non-KYC event, not required. Trust
+the `.d.ts` — it's what `tsc` actually enforces — and still code defensively
+(treat it as possibly absent) on `subscription.renewal_reminder` regardless
+of which source you believe, since deliveries sent before 2026-12-07 won't
+have it either way.
 
 `amount` stays a string, same decimal rule as everywhere else. `event` is
 the discriminant — narrow on it, not on which fields happen to be present.
 There is no field literally named `id` on any of these — the identifier is
 `session_id` (checkout events), `subscription_id`
-(`subscription.status_changed`), `api_key_id` (`api_key.*`) or `account_id`
-(`kyc.status_changed`, 2.3.0+). The union is not exhaustive of everything
-SUQO might ever send: always keep a `default` branch.
+(`subscription.status_changed`, `subscription.renewal_reminder` 2.4.0+),
+`api_key_id` (`api_key.*`) or `account_id` (`kyc.status_changed`, 2.3.0+).
+The union is not exhaustive of everything SUQO might ever send: always keep a
+`default` branch.
 
 **Test deliveries — from the dashboard or `webhooks.testDelivery()` — nest
 fields under a `data` key**, unlike the real shapes above. Use them to confirm
@@ -252,9 +296,11 @@ to validate payload parsing.
    `checkout.failed` and a later `checkout.succeeded` can share one
    `session_id`; keying on the id alone would drop the success),
    `subscription.status_changed` on `subscription_id` + `changed_at`,
-   `api_key.*` on `api_key_id` + `event`, and `kyc.status_changed` (2.3.0+)
-   on `account_id` + `changed_at`; treat a repeat as a no-op. Redelivery is
-   normal; the SDK keeps no replay store of its own.
+   `subscription.renewal_reminder` (2.4.0+) on `subscription_id` +
+   `reminder_type`, `api_key.*` on `api_key_id` + `event`, and
+   `kyc.status_changed` (2.3.0+) on `account_id` + `changed_at`; treat a
+   repeat as a no-op. Redelivery is normal; the SDK keeps no replay store of
+   its own.
 6. Never echo the body back, and never treat a field inside it as an
    authorization decision on its own — verification confirms it came from
    SUQO, not that its contents are safe to act on blindly.

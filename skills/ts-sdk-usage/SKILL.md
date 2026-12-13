@@ -12,7 +12,7 @@ and `node:crypto` are both built in), strict TypeScript, dual ESM/CJS build.
 **Published.** `@suqo/sdk` is live on the public npm registry:
 `npm i @suqo/sdk`. Releases publish via npm OIDC Trusted Publishing (no
 stored npm tokens), with a required human approval before anything goes
-live. **This skill documents `2.3.0`.** 2.0.0 was a breaking major (checkout
+live. **This skill documents `2.4.0`.** 2.0.0 was a breaking major (checkout
 webhook payload, `customers.create()` body); code written against 1.x needs
 the upgrade notes in `references/webhooks.md` and `references/customers.md`. Links: npm
 <https://www.npmjs.com/package/@suqo/sdk>, repo
@@ -51,6 +51,7 @@ install and client construction.
 | `suqo.subscriptions.create(params)` — legacy | `CreateSubscriptionResponse` |
 | `suqo.subscriptions.cancel(id)` / `.resume(id)` / `.updateBillingCycle(params)` | `MessageResponse` |
 | `suqo.subscriptions.renew(subscriptionId)` | `CheckoutSessionResponse` |
+| `suqo.subscriptions.changePreview(id, params)` / `.change(id, params)` (2.4.0+) | `PlanChangeQuote` |
 | `suqo.customers.list(params?)` / `.autoPaging()` / `.retrieve(id)` | `Page<Customer>` / iterator / `Customer` |
 | `suqo.customers.create(params)` / `.update(id, params)` | `Customer` |
 | `suqo.webhooks.list()` / `.retrieve(id)` | `Webhook[]` / `Webhook` |
@@ -137,10 +138,19 @@ Apply these without being asked — most bugs against this SDK are one of them.
   an account doesn't send one — call `sendOtp()`.
 - **BYOP types need 2.2.1.** `PaymentMethod`/`ByopCredentials`/
   `UpdateByopFeeParams`/`ByopFee` aren't importable on 2.2.0.
-- **eSewa mobile payments (2.3.0+)**: `esewa_intent` is deprecated — saving
-  credentials for it is a `ValidationError`. Use `paymentType: "esewa"` with
+- **eSewa mobile payments**: deprecated in 2.3.0 as `esewa_intent`, **fully
+  removed from the `ByopCredentials`/`PaymentType` unions in 2.4.0** — there
+  is no cast that still compiles against it. Use `paymentType: "esewa"` with
   the optional `intentMerchantSecret` instead; leaving it out still gets
   buyers eSewa's web form. See `references/byop.md`.
+- **Changing a subscription's plan (2.4.0+)**: `subscriptions.changePreview(id, params)`
+  previews the cost with no side effect; `subscriptions.change(id, params)`
+  applies it. Both take a `PlanChangeParams` (one of your own prices as
+  `{ pbpId }`, or an inline price as `{ name, amount, intervalType,
+  intervalCount }` — never both) and return a `PlanChangeQuote`. A downgrade
+  or a free switch applies at once; an upgrade returns a `checkoutUrl` that
+  expires in 30 minutes, and the switch happens once the buyer pays. See
+  `references/subscriptions.md#changing-the-plan`.
 - **Sub-sellers (2.3.0+)**: `suqo.subSellers` manages the businesses your
   account acts for; `suqo.withAccount(subSeller.id)` returns a new client
   that sends every call as that business. Billing calls on a `withAccount()`
@@ -155,6 +165,16 @@ Apply these without being asked — most bugs against this SDK are one of them.
 - **`kyc.status_changed` (2.3.0+)** fires when your own or a sub-seller's KYC
   is submitted, approved or rejected — `account_id` says which business. See
   `references/sub-sellers.md#kyc` and `references/webhooks.md`.
+- **`subscription.renewal_reminder` (2.4.0+)** fires once per reminder SUQO
+  sends a buyer ahead of a renewal (`reminder_type`: `before_early`,
+  `before_two_days`, `expiry`, `after_three_days`, `after_seven_days`),
+  whether or not SUQO's own SMS/email gets through — dedupe on
+  `subscription_id` + `reminder_type`. See `references/webhooks.md`.
+- **`delivery_id` (2.4.0+)** is now typed on every webhook event, not just
+  `kyc.status_changed` — optional everywhere except `kyc.status_changed`
+  (required), since deliveries sent before 2026-12-07 lack it. See
+  `references/webhooks.md` for a discrepancy between the SDK's own prose and
+  its shipped `.d.ts` on which events actually require it.
 
 ## Webhooks
 
@@ -221,10 +241,11 @@ const rawBody = await req.text();
    (`after()`, `waitUntil`). See `templates/webhook-nextjs-route.ts`.
 5. Be idempotent — key `checkout.*` on `session_id` + `event` (a success
    and a failure share one `session_id`), `subscription.status_changed` on `subscription_id` + `changed_at`,
-   `api_key.*` on `api_key_id` + `event`, `kyc.status_changed` on `account_id`
-   + `changed_at`. No event has a field literally named `id`. Redelivery is
-   normal; there's no replay store. Grant access per checkout line item, by
-   its `subscription_id`.
+   `subscription.renewal_reminder` (2.4.0+) on `subscription_id` +
+   `reminder_type`, `api_key.*` on `api_key_id` + `event`, `kyc.status_changed`
+   on `account_id` + `changed_at`. No event has a field literally named `id`.
+   Redelivery is normal; there's no replay store. Grant access per checkout
+   line item, by its `subscription_id`.
 6. Never echo the body back, and never treat a field inside it as an
    authorization decision on its own — verification confirms it came from
    SUQO, not that its contents are safe to act on blindly.
@@ -241,7 +262,7 @@ purpose), and the dashboard's test-event quirk are in
 | `references/client-setup.md` | Constructing the client, installing from npm, environment inference, framework wiring. |
 | `references/checkout-sessions.md` | Collecting payment: catalogue vs partner-priced items, `customerId`, rate limit, reading a session back. |
 | `references/products.md` | Listing products/plans/offers, the pbpId chain into checkout. |
-| `references/subscriptions.md` | Retrieve, legacy create, cancel, resume, renew, billing-cycle; one-time purchases; the customer/client wire rename. |
+| `references/subscriptions.md` | Retrieve, legacy create, cancel, resume, renew, billing-cycle, changing the plan (2.4.0+); one-time purchases; the customer/client wire rename. |
 | `references/customers.md` | The customers resource; `email` required since 2.0.0; the `1.1.0` id-type fix. |
 | `references/webhooks.md` | Verification, signed-payload format, event payloads (the 2.0.0 checkout reshape), managing registrations and the signing secret. |
 | `references/payouts.md` | Requesting and tracking payouts; refusal codes. |

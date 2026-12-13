@@ -9,6 +9,8 @@ suqo.subscriptions.cancel(id: string): Promise<MessageResponse>                 
 suqo.subscriptions.updateBillingCycle(params: UpdateBillingCycleParams): Promise<MessageResponse>  // POST /api/v1/subscriptions/update-billing-cycle/
 suqo.subscriptions.resume(id: string): Promise<MessageResponse>                          // POST /api/v1/subscriptions/{id}/resume/
 suqo.subscriptions.renew(subscriptionId: string): Promise<CheckoutSessionResponse>       // POST /api/v1/subscription/renew/ (singular) — 2.0.0+
+suqo.subscriptions.changePreview(id: string, params: PlanChangeParams): Promise<PlanChangeQuote>  // POST /api/v1/subscriptions/{id}/change-preview/ — 2.4.0+
+suqo.subscriptions.change(id: string, params: PlanChangeParams): Promise<PlanChangeQuote>         // POST /api/v1/subscriptions/{id}/change/ — 2.4.0+
 ```
 
 `retrieve(id)` exists since 2.0.0. It's built from Swagger's schema; the SDK
@@ -114,6 +116,69 @@ sell it again with a new checkout session. The SDK's own `resume()` JSDoc
 says "use `renew()`" here; that contradicts the API and the SDK's own
 `renew()` doc, so don't follow it. `renew()` is for **inactive**
 subscriptions (lapsed without payment), not cancelled ones.
+
+## Changing the plan (2.4.0+)
+
+Moves a paid, active subscription onto another price. Preview first —
+`changePreview()` changes nothing:
+
+```ts
+const quote = await suqo.subscriptions.changePreview(subscriptionId, { pbpId: "pbp_…" });
+quote.type;       // "upgrade" | "downgrade" | "lateral"
+quote.amountDue;  // whole NPR (not a decimal string — see below), VAT inside; non-zero only on an upgrade, then at least 50
+quote.daysAdded;  // a downgrade's extra days, or an upgrade's top-up to the 50 minimum
+
+const result = await suqo.subscriptions.change(subscriptionId, { pbpId: "pbp_…" });
+if (result.checkoutUrl) {
+  // An upgrade: send the buyer here. The plan switches once they pay; the link expires in 30 minutes.
+}
+```
+
+```ts
+type PlanChangeParams = {
+  pbpId: string;                 // one of your own active prices — products.list()'s plan[].billingPeriods[].pbpId
+} | {
+  name: string;
+  amount: string;                 // decimal string, at least 50 — never a number
+  intervalType: "day" | "week" | "month" | "year";  // "one_time" throws ValidationError
+  intervalCount: number;
+};
+```
+
+The target is either one of your prices (`{ pbpId }`) or a price you set here
+(`{ name, amount, intervalType, intervalCount }`), **never both** — same
+either/both rule as a checkout item. Moving onto an inline price detaches the
+subscription from its product, and VAT is added to `amount` from your
+account's VAT settings.
+
+Both calls return a `PlanChangeQuote`:
+
+```ts
+interface PlanChangeQuote {
+  type: "upgrade" | "downgrade" | "lateral" | string;   // "lateral" — same cost per day, nothing owed, expiry unchanged
+  basis: "last_payment" | "current_price" | string;     // "current_price" when no payment record was found
+  currentDailyRate: string; newDailyRate: string;       // decimal strings, four places
+  remainingDays: number;
+  amountDue: number;        // whole NPR, VAT inside — the one amount field in this SDK that is NOT a decimal string
+  daysAdded: number;
+  newExpiryDate: string;    // "YYYY-MM-DD"
+  checkoutSessionId: string | null;
+  checkoutUrl: string | null;   // set only by change() on an upgrade; null on every preview and on a free/downgrade switch
+}
+```
+
+- A downgrade, or a switch that costs nothing (`lateral`, or an upgrade
+  rounded up from under 50), **applies at once** — `checkoutUrl` is `null`.
+- If the subscription is cancelled, expires or changes plan again before an
+  upgrade is paid, the link stops accepting payment; a payment already taken
+  leaves the plan as it is.
+- A plan that can't change (same price, expired, unpaid, cancelled, target
+  unavailable, or a plan-change payment already pending) answers **422**,
+  surfaced as a `ServerError` whose `status` is `422` — the reason is in
+  `message`. A `pbpId` that isn't one of your active prices throws
+  `NotFoundError`; a mixed or incomplete target throws `ValidationError`.
+- Neither call is auto-retried, even though `changePreview()` changes
+  nothing — same blanket write rule as everywhere else in this SDK.
 
 ## One-time purchases
 

@@ -104,8 +104,11 @@ Apply these without being asked — most bugs against this SDK are one of them.
   top-level `subscription_id`; each `line_items[]` entry carries the
   `subscription_id` it paid for. See `references/webhooks.md`.
 - **Decimal fields are strings.** `price`, `vatPercentage`, `totalSubscribers`,
-  every amount (payout amounts included). Never coerce to `number`. The one
-  number is `Offer.discountAmount`, already applied to `price`.
+  every amount (payout amounts included). Never coerce to `number`. The
+  exceptions are whole-NPR `number`s: `Offer.discountAmount` (already applied
+  to `price`), `PlanChangeQuote.amountDue`/`.renewalAmount`,
+  `PlanSwitchPlan.price`, `CheckoutSessionProration.amountDue` and the
+  `subscription.plan_changed` plans' `price`.
 - **`customer` on the SDK is `client` on the wire** — renamed because
   `client` collides with the SDK's own client object. Only the root key is
   renamed; nested `billing.*` fields get a `billing_` wire prefix on write,

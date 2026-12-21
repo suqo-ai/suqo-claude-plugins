@@ -122,8 +122,13 @@ type WebhookEventType =
   | "subscription.status_changed"
   | "subscription.renewal_reminder"   // 2.4.0+
   | "api_key.created" | "api_key.deleted" | "api_key.expired" | "api_key.expiring_soon"
-  | "kyc.status_changed";   // 2.3.0+
+  | "kyc.status_changed"   // 2.3.0+
+  | "subscription.plan_changed" | "subscription.scheduled_change_cancelled"   // 2.5.0+
+  | "invoice.issued" | "invoice.paid" | "invoice.reminder";                     // 2.5.0+
 ```
+
+`webhooks.create()`/`replace()`/`update()` accept any of these as `event`
+(plus any other string, for an event the SDK doesn't know yet).
 
 ### Checkout events — reshaped in 2.0.0
 
@@ -218,9 +223,10 @@ interface ApiKeyExpiringSoonEvent {
   delivery_id?: string; // 2.4.0+ — see "delivery_id" below
 }
 
-// 2.3.0+ — the KYC of your own account, or of a sub-seller you act for, was
-// submitted, approved or rejected. account_id says which business (a
-// SubSeller.id, or your own account's id). See sub-sellers.md#kyc.
+// 2.3.0+ — the KYC of your own account, or of a sub-seller whose KYC you
+// submitted (register()/resubmitKyc()), was submitted, approved or rejected;
+// other parents of that business don't get it. account_id says which business
+// (a SubSeller.id, or your own account's id). See sub-sellers.md#kyc.
 interface KycStatusChangedEvent {
   event: "kyc.status_changed";
   account_id: string;
@@ -228,36 +234,121 @@ interface KycStatusChangedEvent {
   current_status: "KYC_INCOMPLETE" | "KYC_VERIFICATION_PENDING" | "KYC_VERIFIED" | "KYC_RE_VERIFICATION" | string;
   rejection_reason: string | null;   // plain text, set only while current_status is KYC_RE_VERIFICATION
   changed_at: string;   // ISO 8601
-  delivery_id: string;  // required, unlike every other event — see "delivery_id" below
+  delivery_id: string;  // required — see "delivery_id" below
 }
 ```
+
+### Plan-change and fee-invoice events (2.5.0+)
+
+Typed from the API's documentation, source and sample deliveries; no live
+delivery has been captured yet. All five carry a **required** `delivery_id`.
+
+```ts
+// A subscription switched plan — immediately, or at a booked next_billing_date
+// change. Sent on every switch. At-least-once: key on (subscription_id,
+// effective_date), or dedupe on delivery_id.
+interface SubscriptionPlanChangedEvent {
+  event: "subscription.plan_changed";
+  subscription_id: string;
+  previous_plan: PlanChangedEventPlan; new_plan: PlanChangedEventPlan;
+  source: "prorate_immediately" | "next_billing_date" | string;   // the proration_mode the change was requested with
+  effective_date: string;    // ISO 8601 — when it actually switched; a paid upgrade's payment time
+  credit_added: string;      // decimal string, two places
+  credit_balance: string;    // the buyer's total renewal credit after the switch, decimal string
+  new_expiry_date: string | null;   // "YYYY-MM-DD"
+  delivery_id: string;
+}
+// Not exported by name — reach it as SubscriptionPlanChangedEvent["new_plan"].
+interface PlanChangedEventPlan {
+  pbp_id: string | null;     // null for an inline price
+  name: string | null;
+  price: number | null;      // whole NPR, offer applied, VAT included; null if SUQO couldn't price it
+  interval_type: "day" | "week" | "month" | "year" | "one_time" | string;
+  interval_count: number;
+}
+
+// A change booked with next_billing_date was dropped before it applied.
+interface SubscriptionScheduledChangeCancelledEvent {
+  event: "subscription.scheduled_change_cancelled";
+  subscription_id: string;
+  reason: "seller_cancelled"             // you called subscriptions.cancelScheduledChange()
+        | "invalid_target"               // the target plan was no longer available
+        | "subscription_ended"           // cancelled, or set to cancel, first
+        | "replaced_by_immediate_change" | string;
+  pbp_id: string | null;                 // the price it would have moved onto; null for an inline price
+  custom: { name: string; amount: string; interval_type: string; interval_count: number } | null;   // null when pbp_id is set
+  effective_date: string;                // ISO 8601 — when it would have applied
+  delivery_id: string;
+}
+
+// A monthly BYOP fee invoice was issued / paid. Sent to the account that owes
+// it, and for an invoice on a sub-seller link also to that link's parent.
+interface InvoiceIssuedEvent {   // InvoicePaidEvent is identical with event: "invoice.paid"
+  event: "invoice.issued";
+  invoice_id: string;   // "SQ-FI-…" — FeeInvoice.number from feeInvoices.list()
+  issuer: string;       // "suqo", or the parent's usr_… id for a parent's MDR
+  account_id: string;   // the account that owes it (usr_…)
+  period: string;       // "YYYY-MM" — no day, unlike FeeInvoice.period ("YYYY-MM-DD")
+  mode: "test" | "live" | string;
+  amount: string; paid_amount: string;   // decimal strings
+  status: "open" | "paid" | string;
+  paid_at: string | null;   // ISO 8601 in UTC (FeeInvoice.paidAt is +05:45); null while open
+  delivery_id: string;
+}
+
+// BYOP fees are due — sent with SUQO's reminder email (two days before the
+// month ends, on the day, and three and seven days after), to the account
+// that owes them only. Live-mode invoices only: never fires on the sandbox.
+interface InvoiceReminderEvent {
+  event: "invoice.reminder";
+  account_id: string;
+  period: string;                 // "YYYY-MM"
+  days_from_month_end: number;    // negative before the month ends, positive after
+  overdue: boolean;               // true once days_from_month_end is past 0
+  amount_due: string;             // everything owed now, decimal string
+  invoice_ids: string[];          // the open invoices' numbers ("SQ-FI-…")
+  delivery_id: string;
+}
+```
+
+See `subscriptions.md#booking-a-change-for-the-next-billing-date-250` and
+`sub-sellers.md#your-mdr-and-fee-invoices-250`.
 
 ### `delivery_id` (2.4.0+)
 
 **Every** event in the union above now carries `delivery_id` — the id this
 delivery was sent with, also in the `X-SUQO-Delivery-Id` header, the same on
-every retry of one event, so dedupe on it. It's `string | undefined`
-everywhere except `kyc.status_changed`, where it's a required `string`.
-Deliveries sent before the API added the field (2026-12-07) lack it; it
-isn't in Swagger's payload at all.
+every retry of one event, so dedupe on it. It isn't in Swagger's payload at
+all. As shipped in 2.5.0's `.d.ts`:
+
+- **Required** (`delivery_id: string`): `kyc.status_changed`, and the five
+  2.5.0 events — `subscription.plan_changed`,
+  `subscription.scheduled_change_cancelled`, `invoice.issued`,
+  `invoice.paid`, `invoice.reminder`.
+- **Optional** (`delivery_id?: string`): `checkout.*`,
+  `subscription.status_changed`, `subscription.renewal_reminder`, and every
+  `api_key.*` — deliveries sent before the API added the field (2026-12-07)
+  lack it.
 
 **A discrepancy worth knowing about, not just the field itself**: the SDK's
-own `docs/user/webhooks.md` prose states `delivery_id` is "required on
-`kyc.status_changed` and `subscription.renewal_reminder`, optional on the
-rest" — but the shipped `dist/index.d.ts` (confirmed directly, 2.4.0) types
-`SubscriptionRenewalReminderEvent.delivery_id` as **optional**
-(`delivery_id?: string`), same as every non-KYC event, not required. Trust
-the `.d.ts` — it's what `tsc` actually enforces — and still code defensively
-(treat it as possibly absent) on `subscription.renewal_reminder` regardless
-of which source you believe, since deliveries sent before 2026-12-07 won't
-have it either way.
+own `docs/user/webhooks.md` prose (still, at 2.5.0) says `delivery_id` is
+"required on `kyc.status_changed` and `subscription.renewal_reminder`,
+optional on the rest" — wrong both ways: the shipped `.d.ts` types
+`SubscriptionRenewalReminderEvent.delivery_id` as **optional**, and the five
+2.5.0 events as **required**. Trust the `.d.ts` — it's what `tsc` actually
+enforces — and still code defensively (treat it as possibly absent) on
+`subscription.renewal_reminder`, since deliveries sent before 2026-12-07
+won't have it either way.
 
 `amount` stays a string, same decimal rule as everywhere else. `event` is
 the discriminant — narrow on it, not on which fields happen to be present.
 There is no field literally named `id` on any of these — the identifier is
 `session_id` (checkout events), `subscription_id`
-(`subscription.status_changed`, `subscription.renewal_reminder` 2.4.0+),
-`api_key_id` (`api_key.*`) or `account_id` (`kyc.status_changed`, 2.3.0+).
+(`subscription.status_changed`, `subscription.renewal_reminder` 2.4.0+,
+`subscription.plan_changed`/`.scheduled_change_cancelled` 2.5.0+),
+`api_key_id` (`api_key.*`), `account_id` (`kyc.status_changed`, 2.3.0+;
+`invoice.reminder`, 2.5.0+) or `invoice_id` (`invoice.issued`/`.paid`,
+2.5.0+).
 The union is not exhaustive of everything SUQO might ever send: always keep a
 `default` branch.
 
@@ -297,10 +388,12 @@ to validate payload parsing.
    `session_id`; keying on the id alone would drop the success),
    `subscription.status_changed` on `subscription_id` + `changed_at`,
    `subscription.renewal_reminder` (2.4.0+) on `subscription_id` +
-   `reminder_type`, `api_key.*` on `api_key_id` + `event`, and
-   `kyc.status_changed` (2.3.0+) on `account_id` + `changed_at`; treat a
-   repeat as a no-op. Redelivery is normal; the SDK keeps no replay store of
-   its own.
+   `reminder_type`, `api_key.*` on `api_key_id` + `event`,
+   `kyc.status_changed` (2.3.0+) on `account_id` + `changed_at`,
+   `subscription.plan_changed` (2.5.0+) on `subscription_id` +
+   `effective_date`, and the other 2.5.0 events on their required
+   `delivery_id`; treat a repeat as a no-op. Redelivery is normal; the SDK
+   keeps no replay store of its own.
 6. Never echo the body back, and never treat a field inside it as an
    authorization decision on its own — verification confirms it came from
    SUQO, not that its contents are safe to act on blindly.

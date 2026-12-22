@@ -1,6 +1,6 @@
 {
   "name": "suqo-claude-plugins",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Claude skills for building apps with the SUQO SDKs (PHP and TypeScript).",
   "author": {
     "name": "SUQO AI",

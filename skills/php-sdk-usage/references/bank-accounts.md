@@ -7,13 +7,17 @@ The account `payouts` are paid to — one per seller. See `payouts.md`.
 
 ## The record
 
-`Suqo\Model\BankAccount` — `id` (`?int`), `bankName`, `accountName`, `branch`,
+`Suqo\Model\BankAccount` — `id` (`?string`), `bankName`, `accountName`, `branch`,
 `accountNumberMasked`, `verifiedAt`, `createdAt`, `updatedAt` (`?string`), plus
 `toArray()`.
 
-`id` is an **integer** — unlike the prefixed public ids elsewhere in the API
-(`cus_…`, `cks_…`, `whk_…`, `PYT-…`). Every method on this resource that takes
-an id therefore takes `int`, not `string`.
+`id` is the account's public id, a `bnkac_…` string — like the prefixed ids
+elsewhere in the API (`cus_…`, `cks_…`, `whk_…`, `PYT-…`). **Changed in
+2.0.0:** it was an `?int` before, and the API no longer knows integer ids.
+`read()`, `update()`, `delete()` and `sendOtp()` take `int|string`: pass the
+`bnkac_…` id from `list()`/`create()`. An `int` is still accepted so code
+written for 1.3.x and earlier keeps compiling, but it reaches no account —
+treat it as deprecated and migrate to the string form.
 
 `accountNumberMasked` carries the full number while the account is
 unverified, so it can be checked before verifying, and is masked

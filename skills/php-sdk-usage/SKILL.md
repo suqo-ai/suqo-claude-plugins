@@ -34,6 +34,7 @@ composer require suqo/sdk-php
 | Call | Returns |
 | --- | --- |
 | `new SuqoClient(...)` | `SuqoClient` |
+| `$suqo->withAccount(string $subSellerId)` | `SuqoClient` (acts as that sub-seller) |
 | `$suqo->products->list(page:, pageSize:, cancellation:)` | `Page<Product>` |
 | `$suqo->products->autoPaging(...)` | `Generator<int, Product>` |
 | `$suqo->subscriptions->list(...)` | `SubscriptionPage` |
@@ -42,10 +43,11 @@ composer require suqo/sdk-php
 | `$suqo->subscriptions->read(string $id, cancellation:)` | `Subscription` |
 | `$suqo->subscriptions->cancel(string $id, cancellation:)` | `MessageResponse` |
 | `$suqo->subscriptions->resume(string $id, cancellation:)` | `MessageResponse` |
-| `$suqo->subscriptions->renew(string $subscriptionId, cancellation:)` | `CheckoutSession` |
+| `$suqo->subscriptions->renew(string $subscriptionId, cancellation:)` | `CheckoutSession\|RenewalCoveredByCredit` |
 | `$suqo->subscriptions->updateBillingCycle(UpdateBillingCycleParams, cancellation:)` | `MessageResponse` |
 | `$suqo->subscriptions->changePreview(string $id, PlanChangeParams, cancellation:)` | `PlanChangeQuote` |
 | `$suqo->subscriptions->change(string $id, PlanChangeParams, cancellation:)` | `PlanChangeQuote` |
+| `$suqo->subscriptions->cancelScheduledChange(string $id, cancellation:)` | `void` |
 | `$suqo->customers->list(...)` / `->autoPaging(...)` | `Page<Customer>` / `Generator<int, Customer>` |
 | `$suqo->customers->read(string $id, cancellation:)` | `Customer` |
 | `$suqo->customers->create(CustomerCreateParams, cancellation:)` | `Customer` |
@@ -66,22 +68,36 @@ composer require suqo/sdk-php
 | `$suqo->payouts->read(string $id, cancellation:)` | `Payout` |
 | `$suqo->bankAccounts->list(cancellation:)` | `list<BankAccount>` |
 | `$suqo->bankAccounts->create(BankAccountParams, cancellation:)` | `BankAccount` |
-| `$suqo->bankAccounts->read(int $id, cancellation:)` | `BankAccount` |
-| `$suqo->bankAccounts->update(int $id, BankAccountUpdateParams, cancellation:)` | `BankAccount` |
-| `$suqo->bankAccounts->delete(int $id, cancellation:)` | `void` |
-| `$suqo->bankAccounts->sendOtp(int $id, cancellation:)` | `DetailResponse` |
+| `$suqo->bankAccounts->read(int\|string $id, cancellation:)` | `BankAccount` |
+| `$suqo->bankAccounts->update(int\|string $id, BankAccountUpdateParams, cancellation:)` | `BankAccount` |
+| `$suqo->bankAccounts->delete(int\|string $id, cancellation:)` | `void` |
+| `$suqo->bankAccounts->sendOtp(int\|string $id, cancellation:)` | `DetailResponse` |
 | `$suqo->byop->paymentMethods(cancellation:)` | `list<PaymentMethod>` |
 | `$suqo->byop->updateCredentials(string $paymentTypeId, ByopCredentialsParams, cancellation:)` | `DetailResponse` |
 | `$suqo->byop->updateFee(string $paymentTypeId, ByopFeeParams, cancellation:)` | `ByopFee` |
+| `$suqo->subSellers->list(...)` / `->autoPaging(...)` | `Page<SubSeller>` / `Generator<int, SubSeller>` |
+| `$suqo->subSellers->register(RegisterSubSellerParams, cancellation:)` | `SubSellerRegistration` |
+| `$suqo->subSellers->requestConsent(string $email, cancellation:)` | `SubSellerConsent` |
+| `$suqo->subSellers->verifyConsent(string $consentId, VerifySubSellerConsentParams, cancellation:)` | `SubSeller` |
+| `$suqo->subSellers->resubmitKyc(string $subSellerId, ResubmitSubSellerKycParams, cancellation:)` | `SubSeller` |
+| `$suqo->subSellers->retrieveMdr(string $subSellerId, cancellation:)` | `SubSellerMdr` |
+| `$suqo->subSellers->updateMdr(string $subSellerId, UpdateSubSellerMdrParams, cancellation:)` | `SubSellerMdr` |
+| `$suqo->notificationSettings->retrieve(cancellation:)` | `NotificationSettings` |
+| `$suqo->notificationSettings->update(UpdateNotificationSettingsParams, cancellation:)` | `NotificationSettings` |
+| `$suqo->accountDetails->retrieve(cancellation:)` | `AccountDetails` |
+| `$suqo->feeInvoices->list(...)` / `->autoPaging(...)` | `Page<FeeInvoice>` / `Generator<int, FeeInvoice>` |
 
 `$suqo->webhooks` (management — registering and editing the endpoints SUQO
 delivers to) is unrelated to `Webhook::verify()` (verifying an inbound
 delivery; no client, no network). They meet at `webhooks->secret()`, whose
 `signingSecret` is what `verify()` takes.
 
-Sub-sellers are deliberately not exposed: `GET /sub-sellers/`,
-`POST /sub-sellers/registration/`, `PATCH /sub-sellers/{usr_id}/kyc-resubmit/`
-and the `Suqo-Account` header have no SDK call. Never write one.
+Sub-sellers (`$suqo->subSellers`) are businesses your account acts for. They
+are managed by the key's own account only: every `subSellers` call throws
+`SuqoConfigError`, before any request, on a client built with
+`withAccount()`. `notificationSettings` is the opposite — it only makes sense
+on a `withAccount()` client, and answers `400` without one. See
+`references/sub-sellers.md` and `references/notification-settings.md`.
 
 ## Rules that trip people up
 
@@ -104,6 +120,13 @@ Apply these without being asked — most bug reports against this SDK are one of
 - **Writes are never retried.** `GET` retries up to `maxRetries` on 0/429/5xx; a
   `NetworkError` from `create()` means the subscription may or may not exist.
   Reconcile, do not blindly resend.
+- **`subscriptions->renew()` can return two different models.** Since 2.0.0 it
+  is `CheckoutSession|RenewalCoveredByCredit` — check with `instanceof` before
+  reading `checkoutUrl`, or code that assumed `CheckoutSession` will fatal on
+  the rare renewal that account credit covers in full.
+- **A bank account's `id` is a string now, not an int.** Since 2.0.0 it is the
+  `bnkac_…` public id; passing an old integer id still compiles but reaches no
+  account.
 - **Everything optional is a named argument.** Never pass positionally past the
   first parameter; the SDK adds options by name.
 - **Unknown fields are reachable.** `$model->toArray()` returns the decoded
@@ -183,6 +206,10 @@ Exact check order, the signed-payload format, the fixed 60 s forward skew and a
 | `references/payouts.md` | Requesting and tracking payouts of due transactions to your bank account. |
 | `references/bank-accounts.md` | Registering, verifying (OTP) and editing the bank account payouts are paid to. |
 | `references/byop.md` | Bring-your-own-payment — listing payment methods, saving gateway credentials, setting a processing fee. |
+| `references/sub-sellers.md` | Registering and listing the businesses your account acts for, consent, KYC resubmission and its MDR, and `withAccount()`. |
+| `references/notification-settings.md` | Buyer email/SMS notification switches for the sub-seller a `withAccount()` client acts as. |
+| `references/account-details.md` | The account a client runs as — your own, or a sub-seller's on a `withAccount()` client. |
+| `references/fee-invoices.md` | Fee invoices you issued to your sub-sellers, and SUQO's on your links. |
 | `references/errors.md` | Mapping SUQO failures onto HTTP responses, field errors, KYC, retries. |
 | `references/models.md` | Property names and types on every response record. |
 

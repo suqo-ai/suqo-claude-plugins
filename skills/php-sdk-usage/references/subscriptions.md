@@ -1,8 +1,8 @@
 # Subscriptions
 
-Ten operations: `list`, `autoPaging`, `create`, `read`, `cancel`, `resume`,
-`renew`, `updateBillingCycle`, `changePreview`, `change`. Signatures in
-`api-surface.md`.
+Eleven operations: `list`, `autoPaging`, `create`, `read`, `cancel`, `resume`,
+`renew`, `updateBillingCycle`, `changePreview`, `change`,
+`cancelScheduledChange`. Signatures in `api-surface.md`.
 
 ## The checkout flow
 
@@ -208,22 +208,42 @@ is a 400 with a bare list of messages, surfaced as the message on a
 ## Renewing
 
 ```php
-use Suqo\Model\CheckoutSession;
+use Suqo\Model\RenewalCoveredByCredit;
 
-$session = $suqo->subscriptions->renew('3fa85f64-5717-4562-b3fc-2c963f66afa6');
+$result = $suqo->subscriptions->renew('3fa85f64-5717-4562-b3fc-2c963f66afa6');
 
-echo $session->checkoutUrl, PHP_EOL;   // send this to the buyer
+if ($result instanceof RenewalCoveredByCredit) {
+    echo 'nothing to pay; renews on ', $result->coveredByCredit?->autoRenewsOn, PHP_EOL;
+} else {
+    echo $result->checkoutUrl, PHP_EOL;   // a CheckoutSession: send the buyer here
+}
 ```
 
 Opens a checkout session for the next payment on one of your own
 subscriptions, reusing its existing customer and billing period rather than
-resubmitting them. Returns a `CheckoutSession` (`publicId`, `expiresAt`,
-`checkoutUrl`) — see `checkout-sessions.md`.
+resubmitting them. Returns one of two models — check with `instanceof`:
+
+- `Suqo\Model\CheckoutSession` (201) — `publicId`, `expiresAt`, `checkoutUrl`,
+  `reason` (`renewal`). Send `checkoutUrl` to the buyer — see
+  `checkout-sessions.md`.
+- `Suqo\Model\RenewalCoveredByCredit` (200) — when the subscription's renewal
+  credit pays the whole renewal, so no session is opened: `code`
+  (`covered_by_credit`), `detail`, and `coveredByCredit`
+  (`Suqo\Model\CoveredByCredit`: `today`, `autoRenewsOn`, `coveredUntil`,
+  `planName`, `intervalLabel`, `currency`, `renewalPrice`, `youPay`,
+  `creditLeft`). There is nothing to pay; the subscription renews itself on
+  `autoRenewsOn`.
+
+The SDK picks the model from the body's `code`, never the status. **Changed in
+2.0.0** — `renew()` returned `CheckoutSession` only; code that reads
+`checkoutUrl` straight off the result needs an `instanceof` check first.
 
 Takes the subscription id as a plain string, like `cancel()` and `resume()`,
 not a params object — the id travels in the body, not the path, and the route
 is the singular `/subscription/renew/`. A cancelled or archived subscription,
-and a paid one-time purchase, cannot be renewed.
+and a paid one-time purchase, cannot be renewed. **Changed in 2.0.0** — a
+subscription that is not yours or was deleted throws `NotFoundError` (404);
+it used to answer 500.
 
 Nothing on the `Subscription` record says whether it recurs: match
 `$subscription->product->pbpId` against `products->list()` and read that
@@ -275,13 +295,37 @@ PlanChangeParams::inline(
 Moving onto an inline price **detaches the subscription from its product**,
 and VAT is added to the amount from your account's settings.
 
+**Billing mode.** Either shape also takes
+`->withProrationMode(ProrationMode::NextBillingDate)` (or the wire string),
+returning a copy that sends `proration_mode`. Left unset, the API prorates
+immediately — the difference is worked out and paid now, as before 2.0.0.
+`NextBillingDate` charges nothing now: the current plan runs to its expiry,
+then the plan switches and the renewal is charged at the new price. The quote
+then calculates nothing, so `basis`, the daily rates, `remainingDays` and
+`creditAdded` are `null`. Booking one with `change()` shows it on the
+subscription as `scheduledChange` (see [Record shape](#record-shape)) —
+withdraw it with [`cancelScheduledChange`](#withdrawing-a-scheduled-change).
+Only one change can be scheduled at a time.
+
 `PlanChangeQuote`: `type` (`upgrade`, `downgrade` or `lateral` — same daily
-cost, nothing owed, expiry unchanged), `basis` (`last_payment`, or
-`current_price` when no payment record was found), `currentDailyRate` /
-`newDailyRate` (decimal strings, four places), `remainingDays` (`?int`),
-`amountDue` (`?int`, whole NPR with VAT inside, non-zero only on an upgrade,
-minimum 50), `daysAdded` (`?int`, what a downgrade or a minimum-charge upgrade
-adds), `newExpiryDate` (`Y-m-d`), `checkoutSessionId` / `checkoutUrl`.
+cost, nothing owed, expiry unchanged), `currentPlan` / `newPlan`
+(`?PlanSwitchPlan`: `pbpId`, `name`, `price`, `intervalType`,
+`intervalCount` — both sides of the change), `basis` (`last_payment`, or
+`current_price` when no payment record was found; `null` for
+`next_billing_date`), `currentDailyRate` / `newDailyRate` (decimal strings,
+four places; `null` for `next_billing_date`), `remainingDays` (`?int`, `null`
+for `next_billing_date`), `amountDue` (`?int`, whole NPR with VAT inside,
+non-zero only on an upgrade, minimum 50), `daysAdded` (`?int`, what a
+downgrade or a minimum-charge upgrade adds), `creditAdded` (decimal string —
+unused value kept as renewal credit; `'0.00'` when none, `null` for
+`next_billing_date`), `newExpiryDate` (`Y-m-d`), `effectiveDate` (when the new
+plan starts: midnight today for an immediate change with nothing owed, `null`
+while a payment is due, the current expiry for `next_billing_date`),
+`prorationMode` (the mode the quote was worked out for), `renewalAmount`
+(`?int`, `next_billing_date` only — one period of the new plan, indicative),
+`checkoutSessionId` / `checkoutUrl`, and `reason` / `proration` / `planSwitch`
+(set only by `change()`, same as a checkout session — see
+`checkout-sessions.md`).
 
 - **A downgrade or a free switch applies now** (via `change()`):
   `checkoutSessionId` and `checkoutUrl` stay `null`.
@@ -290,17 +334,51 @@ adds), `newExpiryDate` (`Y-m-d`), `checkoutSessionId` / `checkoutUrl`.
   subscription is cancelled, expires or changes plan before the payment
   settles, or a payment already taken leaves the plan as it is, the link stops
   accepting payment.
+- **With `NextBillingDate` nothing is charged now.** The change is booked for
+  the current expiry.
 
-**Throws** `ValidationError` on 400 (an inline field beside a `pbp_id`, a
-missing inline field, an amount under 50, an interval out of range or
-`one_time`), `NotFoundError` on 404 (the subscription, or a `pbp_id` that is
-not yours). A plan that **cannot** change (the same price, expired, unpaid,
-cancelled, the target unavailable, or a change payment already pending)
-answers **422** — no dedicated exception class, so it surfaces as a base
-`SuqoError` (concretely `ServerError`) whose `status` is `422` and whose
-message is the server's `detail`. Neither method is retried — both are
+```php
+// Book a change for the current expiry, nothing to pay now:
+$booked = $suqo->subscriptions->change(
+    '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+    PlanChangeParams::billingPeriod('pbp_7h2m4q')
+        ->withProrationMode(Suqo\ProrationMode::NextBillingDate),
+);
+
+echo 'switches at ', $booked->effectiveDate, ', renews at ', $booked->renewalAmount, ' NPR', PHP_EOL;
+```
+
+**Throws** `NotFoundError` on 404 (the subscription, or a `pbp_id` that is not
+yours or no longer offered). Everything else answers **422**: a field error
+(an inline field beside a `pbp_id`, a missing inline field, an amount under
+50, an interval out of range, `one_time`, or an unknown `proration_mode`), or
+a plan that **cannot** change (the same price, expired or expiring within 30
+minutes, unpaid, cancelled or set to cancel, the target unavailable, a change
+payment already pending, or a change already scheduled). **Changed in
+2.0.0** — a field error used to answer 400 and throw `ValidationError`; both
+now share 422. No dedicated exception class is assigned to 422, so it
+surfaces as a base `SuqoError` (concretely `ServerError`) whose `status` is
+`422`; its message is the server's `detail` when there is one, and the
+field-keyed body is in `rawBody`. Neither method is retried — both are
 writes, and a second `change()` while an upgrade payment is pending also
 answers 422.
+
+## Withdrawing a scheduled change
+
+```php
+$suqo->subscriptions->cancelScheduledChange('3fa85f64-5717-4562-b3fc-2c963f66afa6');
+```
+
+`DELETE /api/v1/subscriptions/{id}/scheduled-change/` — withdraws a plan
+change booked with `ProrationMode::NextBillingDate`. The subscription stays on
+its current plan and renews at its price; any open renewal checkout is
+expired. Answers 204 with no body.
+
+**Throws** `NotFoundError` on 404 — the subscription is not yours, or no
+change is scheduled. Once a renewal was paid at the new plan's price
+(`scheduledChange->locked` is `true`) the change can no longer be withdrawn:
+the API answers 422 with a `detail`, surfacing as a `SuqoError` with `status`
+422. A write, so it is not retried. Added in 2.0.0.
 
 ## Moving the billing cycle
 
@@ -320,6 +398,10 @@ format a `DateTimeInterface` yourself:
 nextBillingCycle: $date->format('Y-m-d'),
 ```
 
+While a plan change is [scheduled](#withdrawing-a-scheduled-change) for the
+current expiry, this answers **422** ("A plan change is already scheduled;
+cancel it first.") — withdraw it with `cancelScheduledChange()` first.
+
 ## Sending a field the SDK does not type
 
 Every params object takes `extra`, merged into the body verbatim under wire
@@ -337,7 +419,20 @@ new UpdateBillingCycleParams(
 
 `Subscription`: `subscriptionId`, `status`, `isActive` (`?bool`), `customer`
 (`?SubscriptionCustomer`, wire `client`), `product` (`?SubscriptionProduct`),
-`currentPeriodStart`, `currentPeriodEnd`, `nextBillingCycle`, `createdAt`.
+`currentPeriodStart`, `currentPeriodEnd`, `nextBillingCycle`, `createdAt`,
+`scheduledChange` (`?ScheduledPlanChange`, `null` when none), `creditBalance`
+(decimal **string**, `'0.00'` when none — the last two added in 2.0.0).
+
+`creditBalance` is what a downgrade left above the new price; renewals spend
+it automatically. It carries over cancel and resume, and is lost (never
+refunded) when the subscription expires or is finally cancelled.
+
+`ScheduledPlanChange` — a plan change booked with `ProrationMode::NextBillingDate`:
+`pbpId` (`?string`, `null` for an inline price), `custom`
+(`?ScheduledPlanChangeCustom`: `name`, `amount`, `intervalType`,
+`intervalCount`; `null` when `pbpId` is set), `effectiveDate` (the current
+expiry), `locked` (`?bool` — a renewal was already paid at the new price, so
+`cancelScheduledChange()` is refused), `createdAt`.
 
 `SubscriptionProduct`: `productId`, `name`, `planName`, `pbpId`, `label`,
 `price` (decimal **string**), `currency`.

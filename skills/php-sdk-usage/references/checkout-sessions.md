@@ -113,7 +113,28 @@ arrived — openapi describes the container without its members, so there is
 nothing to type), `customerId` (`?string`, null when the buyer identified by
 OTP), `sellerDetails` (`?CheckoutSeller`: `id`, `phone`, `businessLogo`,
 `businessName`), `returnUrl`, `expiresAt`, `completedAt` (null while open),
-`isExpired` (`?bool`).
+`isExpired` (`?bool`), `reason`, `proration` (`?CheckoutSessionProration`),
+`planSwitch` (`?PlanSwitch`) — see below.
 
 `checkoutSessions->create()` and `subscriptions->renew()` return the lighter
-`CheckoutSession` instead: `publicId`, `expiresAt`, `checkoutUrl`.
+`CheckoutSession` instead: `publicId`, `expiresAt`, `checkoutUrl`, plus the
+same `reason`/`proration`/`planSwitch`.
+
+## Why a session was opened (added in 2.0.0)
+
+`reason` is a plain string: `new` (a fresh checkout or subscription create),
+`renewal` (`subscriptions->renew()`), `plan_change`
+(`subscriptions->change()` on an upgrade) or `billing_fee`. `proration`
+(`?CheckoutSessionProration`) and `planSwitch` (`?PlanSwitch`) are set only
+when `reason` is `plan_change`, and `null` on every other session.
+
+`CheckoutSessionProration` is the quote the session was opened with — the
+same fields as `subscriptions.md`'s `PlanChangeQuote`: `type`, `basis`,
+`currentDailyRate` / `newDailyRate` (decimal strings), `remainingDays` /
+`amountDue` / `daysAdded` (`?int`), `creditAdded` (decimal string),
+`newExpiryDate`.
+
+`PlanSwitch` names both sides of the change: `oldPlan` / `newPlan`
+(`?PlanSwitchPlan`: `pbpId` — `null` for an inline price — `name`, `price`
+— one period at checkout today, whole NPR, offer applied, VAT included —
+`intervalType`, `intervalCount`).

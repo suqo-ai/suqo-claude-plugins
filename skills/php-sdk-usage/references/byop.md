@@ -41,8 +41,18 @@ use Suqo\Params\ByopCredentialsParams;
 $suqo->byop->updateCredentials($method->paymentTypeId, new ByopCredentialsParams([
     'product_code' => 'EPAYTEST',
     'merchant_secret' => getenv('ESEWA_SECRET'),
+    // Optional: your eSewa Intent access key. Turns on eSewa mobile payments
+    // for this method; without it, mobile buyers get the web form.
+    'intent_merchant_secret' => getenv('ESEWA_INTENT_SECRET'),
 ]));
 ```
+
+eSewa mobile payments now run on the `esewa` method, through
+`intent_merchant_secret` — a plain gateway field, sent and read the same as
+any other `ByopCredentialsParams` key; no typed SDK change. The API retired
+the separate `esewa_intent` method type: saving credentials for one is
+refused with a `ValidationError`. An older payment-method row can still
+report `paymentType` `esewa_intent`, which reads back as that plain string.
 
 `ByopCredentialsParams` takes the gateway's fields as an array of **wire
 names**, sent verbatim — they differ per gateway (the field list is in the API

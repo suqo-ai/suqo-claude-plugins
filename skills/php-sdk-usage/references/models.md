@@ -41,7 +41,7 @@ numeric string.
 | --- | --- |
 | `Product` | `productId`, `name`, `description`, `type`, `isActive` (`?bool`), `termsAndConditions`, `featuresAndBenefits`, `vat` **str-decimal**, `productImage`, `plan` (`list<ProductPlan>`), `totalSubscribers` **str-decimal**, `createdAt`, `updatedAt` |
 | `ProductPlan` | `planId`, `planName`, `description`, `billingPeriods` |
-| `Subscription` | `subscriptionId`, `status` (`SubscriptionStatus\|string\|null`), `isActive` (`?bool`), `customer` (`?SubscriptionCustomer`, wire **`client`**), `product` (`?SubscriptionProduct`), `currentPeriodStart`, `currentPeriodEnd`, `nextBillingCycle`, `createdAt` |
+| `Subscription` | `subscriptionId`, `status` (`SubscriptionStatus\|string\|null`), `isActive` (`?bool`), `customer` (`?SubscriptionCustomer`, wire **`client`**), `product` (`?SubscriptionProduct`), `currentPeriodStart`, `currentPeriodEnd`, `nextBillingCycle`, `createdAt`, `scheduledChange` (`?ScheduledPlanChange`, `null` when none), `creditBalance` (str-decimal, `'0.00'` when none) |
 | `SubscriptionCustomer` | `phone`, `fullName`, `email`, `address`, `billing` (`?SubscriptionCustomerBilling`), `shipping` (`?SubscriptionCustomerShipping`) |
 | `SubscriptionCustomerBilling` | `businessName`, `email`, `address`, `panVat` |
 | `SubscriptionCustomerShipping` | `phone`, `fullName`, `email`, `address` |
@@ -49,17 +49,31 @@ numeric string.
 | `Customer` | `id` (`?string`, a `cus_…` public id), `buyerPhone`, `buyerEmail`, `fullName`, `address`, `createdAt`. Returned by `customers->list()`/`->read()`/`->create()`/`->update()` |
 | `CreateSubscriptionResponse` | `pbpId`, `returnUrl`, `customer` (`?Params\CustomerInput` — the **write** shape read back) |
 | `MessageResponse` | `message` (`string`, non-null, `''` when absent) |
-| `CheckoutSession` | `publicId`, `expiresAt`, `checkoutUrl` — the 201 of `checkoutSessions->create()` and `subscriptions->renew()` |
-| `CheckoutSessionDetail` | `publicId`, `lineItems` (untyped `array`, kept exactly as received), `customerId`, `sellerDetails` (`?CheckoutSeller`), `returnUrl`, `expiresAt`, `completedAt`, `isExpired` (`?bool`) |
+| `CheckoutSession` | `publicId`, `expiresAt`, `checkoutUrl` — the 201 of `checkoutSessions->create()` and `subscriptions->renew()`; `reason` (`new`/`renewal`/`plan_change`/`billing_fee`), `proration` (`?CheckoutSessionProration`) and `planSwitch` (`?PlanSwitch`), the last two set only on a `plan_change` session |
+| `RenewalCoveredByCredit` | `code` (`'covered_by_credit'`, also `RenewalCoveredByCredit::CODE`), `detail`, `coveredByCredit` (`?CoveredByCredit`) — the other answer of `subscriptions->renew()` (200) when account credit pays the whole renewal; nothing to pay, it renews itself on `coveredByCredit->autoRenewsOn` |
+| `CoveredByCredit` | `today`, `autoRenewsOn`, `coveredUntil`, `planName`, `intervalLabel`, `currency`, `renewalPrice` / `youPay` (always `'0.00'` here) / `creditLeft` **str-decimal** |
+| `CheckoutSessionDetail` | `publicId`, `lineItems` (untyped `array`, kept exactly as received), `customerId`, `sellerDetails` (`?CheckoutSeller`), `returnUrl`, `expiresAt`, `completedAt`, `isExpired` (`?bool`); `reason`, `proration`, `planSwitch` as on `CheckoutSession` |
 | `CheckoutSeller` | `id`, `phone`, `businessLogo`, `businessName` |
+| `CheckoutSessionProration` | `type`, `basis`, `currentDailyRate` / `newDailyRate` **str-decimal**, `creditAdded` **str-decimal**, `newExpiryDate`, `remainingDays` / `amountDue` / `daysAdded` (`?int`) — the quote a plan-change session was opened with |
+| `PlanSwitch` | `oldPlan`, `newPlan` (both `?PlanSwitchPlan`) |
+| `PlanSwitchPlan` | `pbpId` (`null` for an inline price), `name`, `intervalType`, `price` (`?int`, whole NPR, one period today), `intervalCount` |
 | `WebhookEndpoint` | `id`, `event` (`WebhookEvent\|string\|null`), `endpointUrl`, `isActive` (`?bool`), `createdAt` |
 | `SigningSecret` | `signingSecret` (`string`, non-null) |
-| `DetailResponse` | `detail` (`string`, non-null) |
-| `PlanChangeQuote` | `type` (`upgrade`/`downgrade`/`lateral`), `basis` (`last_payment`/`current_price`), `currentDailyRate` / `newDailyRate` **str-decimal**, `remainingDays` / `amountDue` / `daysAdded` (`?int`), `newExpiryDate`, `checkoutSessionId`, `checkoutUrl` — the last two set only by `change()` on an upgrade |
+| `DetailResponse` | `detail` (`string`, non-null), `deliveryId` (`?string` — set only by `webhooks->testDelivery()`'s 202, else `null`) |
+| `PlanChangeQuote` | `type` (`upgrade`/`downgrade`/`lateral`), `basis` (`last_payment`/`current_price`, `null` for `next_billing_date`), `currentDailyRate` / `newDailyRate` **str-decimal**, `remainingDays` / `amountDue` / `daysAdded` (`?int`), `newExpiryDate`, `checkoutSessionId`, `checkoutUrl` — the last two set only by `change()` on an upgrade; `currentPlan` / `newPlan` (`?PlanSwitchPlan`), `creditAdded` **str-decimal**, `effectiveDate`, `prorationMode`, `renewalAmount` (`?int`, `next_billing_date` only), `reason` / `proration` / `planSwitch` — set only by `change()`, same as `CheckoutSession` |
 | `Payout` | `payoutId` (a `PYT-…` public id), `status` (`PENDING`/`COMPLETED`), `amount` / `providerCharge` / `suqoPlatformFee` / `smsCharge` / `netAmount` **str-decimal, 3 places**, `requestedDate`, `paidDate`, `receiptUrl` |
-| `BankAccount` | `id` (`?int` — the one non-prefixed, non-UUID id in the API), `bankName`, `accountName`, `branch`, `accountNumberMasked`, `verifiedAt`, `createdAt`, `updatedAt` |
+| `BankAccount` | `id` (`?string` — a `bnkac_…` public id; was `?int` before 2.0.0), `bankName`, `accountName`, `branch`, `accountNumberMasked`, `verifiedAt`, `createdAt`, `updatedAt` |
 | `PaymentMethod` | `companyId`, `paymentTypeId` (UUID), `paymentType`, `alias`, `logo`, `order` (`?int`), `isActive` / `isConfigured` / `isVerified` (`?bool`), `fee` **str-decimal, nullable** |
 | `ByopFee` | `processingFee` **str-decimal, nullable** |
+| `SubSeller` | `id` (`?string`, a `usr_…` public id — pass to `SuqoClient::withAccount()`), `email`, `legalBusinessName`, `createdAt`, `kyc` (`?SubSellerKyc`) |
+| `SubSellerKyc` | `status` (`?string`: `KYC_INCOMPLETE`/`KYC_VERIFICATION_PENDING`/`KYC_VERIFIED`/`KYC_RE_VERIFICATION`, kept a plain string), `rejectionReason` (`?string`, set only while `status` is `KYC_RE_VERIFICATION`), `resubmittedAt`, `verifiedAt` |
+| `SubSellerConsent` | `consentId` (`?string`, `con_…`), `detail` (`string`, non-null) — the 202 answer to `subSellers->register()`/`requestConsent()` when the email already holds a SUQO account |
+| `SubSellerRegistration` | `result` (`string`: `SubSellerRegistration::CREATED` or `::CONSENT_REQUESTED` — SDK values, never wire values), `subSeller` (`?SubSeller`, set only on `CREATED`), `consentId` / `detail` (`?string`, set only on `CONSENT_REQUESTED`) |
+| `SubSellerMdr` | `mdrType` (`?string`: `percent`/`fixed`), `mdrValue` (str-decimal) — both `null` when no MDR is set |
+| `NotificationSettings` | `buyerEmailNotificationsEnabled`, `buyerSmsNotificationsEnabled` (`?bool`) |
+| `AccountDetails` | the fields of `SubSeller` (`id`, `email`, `legalBusinessName`, `kyc`, `createdAt`), plus `phone`, `contactPersonName`, `businessAddress`, `taxDocumentType`, `number`, `businessLogo` (a URL), `registrationDocument` (`?KycDocumentLink`) |
+| `KycDocumentLink` | `url` (a signed link that expires — fetch the account again rather than storing it), `contentType`, `fileName` |
+| `FeeInvoice` | `number`, `issuer` (a `usr_…` id, or the literal `suqo`), `payer` (`usr_…`), `period` (`Y-m-d`), `mode` (`live`/`test`), `amount` / `paidAmount` **str-decimal, 3 places**, `paidAt`, `status` (`open`/`paid`) |
 
 `Customer::$id` is a prefixed public id (`cus_0390b1820`) — not an integer and
 not a UUID, unlike the subscription ids elsewhere in the API. It is a
@@ -69,6 +83,17 @@ but are never conflated.
 
 Unless marked otherwise, every property is `?string` and every wire key is the
 snake_case form of the name.
+
+`ScheduledPlanChange` (`Subscription::$scheduledChange`) — a plan change
+booked with `ProrationMode::NextBillingDate`: `pbpId` (`?string`, `null` for
+an inline price), `custom` (`?ScheduledPlanChangeCustom`, set when `pbpId` is
+`null`), `effectiveDate` (the current expiry, when the plan switches),
+`locked` (`?bool` — a renewal was already paid at the new price, so
+`subscriptions->cancelScheduledChange()` is refused), `createdAt`.
+
+`ScheduledPlanChangeCustom` — the inline price a scheduled change moves to:
+`name`, `amount` (str-decimal), `intervalType` (plain string), `intervalCount`
+(`?int`).
 
 ## The renames
 
@@ -135,8 +160,19 @@ itself is for the write side, `CheckoutItem::inline()`.
 (`checkout.failed`), `SubscriptionStatusChanged`
 (`subscription.status_changed`), `ApiKeyCreated` (`api_key.created`),
 `ApiKeyDeleted` (`api_key.deleted`), `ApiKeyExpiringSoon`
-(`api_key.expiring_soon`), `ApiKeyExpired` (`api_key.expired`).
+(`api_key.expiring_soon`), `ApiKeyExpired` (`api_key.expired`),
+`SubscriptionRenewalReminder` (`subscription.renewal_reminder`),
+`KycStatusChanged` (`kyc.status_changed`), `SubscriptionPlanChanged`
+(`subscription.plan_changed`), `SubscriptionScheduledChangeCancelled`
+(`subscription.scheduled_change_cancelled`), `InvoiceIssued`
+(`invoice.issued`), `InvoicePaid` (`invoice.paid`), `InvoiceReminder`
+(`invoice.reminder`).
 `WebhookEndpoint::$event` is `WebhookEvent|string|null` — same narrowing rule.
+
+`Suqo\ProrationMode` — `ProrateImmediately` (`prorate_immediately`, the API's
+default) and `NextBillingDate` (`next_billing_date`). Added in 2.0.0, for
+`PlanChangeParams::withProrationMode()`. Same tolerant-read shape, its own
+`parse(mixed $value): self|string|null`.
 
 ## Persisting a record
 
